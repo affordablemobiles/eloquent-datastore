@@ -4,92 +4,86 @@ declare(strict_types=1);
 
 namespace AffordableMobiles\EloquentDatastore\Eloquent\Concerns;
 
-use AffordableMobiles\EloquentDatastore\Query\Builder as QueryBuilder;
-use AffordableMobiles\EloquentDatastore\Query\Processor;
+use AffordableMobiles\EloquentDatastore\Eloquent\Concerns\FlushQueryCacheObserver as CustomFlushQueryCacheObserver;
 use Google\Cloud\Datastore\Key;
-use Illuminate\Database\Eloquent\Collection;
 use Rennokki\QueryCache\Traits\QueryCacheable as ParentQueryCacheable;
 
 trait QueryCacheable
 {
-    use ParentQueryCacheable {
-        ParentQueryCacheable::newBaseQueryBuilder as parentNewBaseQueryBuilder;
-        ParentQueryCacheable::getCacheTagsToInvalidateOnUpdate as parentGetCacheTagsToInvalidateOnUpdate;
-        ParentQueryCacheable::getFlushQueryCacheObserver as parentGetFlushQueryCacheObserver;
+    use ParentQueryCacheable;
+
+    /**
+     * Get the observer class name that will observe the changes
+     * and will invalidate the cache upon database change.
+     *
+     * @return string
+     */
+    protected static function getFlushQueryCacheObserver()
+    {
+        return CustomFlushQueryCacheObserver::class;
     }
 
     /**
-     * When invalidating automatically on update, you can specify
-     * which tags to invalidate.
+     * Flush the cache for a specific 'find' query by its Key.
      *
-     * @param null|string     $relation
-     * @param null|Collection $pivotedModels
+     * @param null|int|Key|string $id
      */
-    public function getCacheTagsToInvalidateOnUpdate($relation = null, $pivotedModels = null): array
+    public function flushQueryCacheForFind($id = null): bool
     {
-        return array_merge(
-            [
-                $this->getCacheTagForFind(),
-            ],
-            $this->getCacheBaseTags(),
-        );
+        return $this->newModelQuery()->flushQueryCache([
+            $this->getCacheTagForFind($id),
+        ]);
     }
 
     /**
-     * Get a cache tag identifying a single record by ID.
-     *
-     * @param null|Key $id the scalar ID or full Key object
+     * Flush the general model query cache (for 'get', 'count', etc.).
      */
-    public function getCacheTagForFind(?Key $id = null): string
+    public function flushQueryCacheForModel(): bool
     {
-        $key = null;
+        return $this->newModelQuery()->flushQueryCache([
+            $this->getCacheTagForModel(),
+        ]);
+    }
 
+    /**
+     * Generate the unique cache tag for a single entity's 'find' query.
+     *
+     * @param null|int|Key|string $id the scalar ID or full Key object
+     */
+    public function getCacheTagForFind(int|Key|string|null $id = null): string
+    {
         if ($id instanceof Key) {
-            // We were given a full Key object (e.g., from find(Key $key))
-            $key = $id;
+            $keyObject = $id;
         } elseif (null !== $id) {
-            // We were given a scalar ID, build the Key from it.
-            // This correctly assumes a root entity, matching Model::find() behavior.
-            $key = $this->getKey($id);
+            $keyObject = $this->getKey($id);
         } else {
-            // $id was null, get the Key from the model instance itself
-            // (e.g., during recacheFindQuery)
-            $key = $this->getKey();
+            $keyObject = $this->getKey();
         }
 
-        // Always serialize the full path for a unique, consistent identifier
-        $keyIdentifier = 'key:'.json_encode(
-            Processor::normalizeKeyPath(
-                $key->path()
-            )
-        );
-
-        return (string) static::class.':'.$keyIdentifier;
+        return (string) $this->getConnectionName().':find:'.$this->getTable().':'.json_encode($keyObject->path());
     }
 
     /**
-     * Re-cache the model for a fetch($id) query.
+     * Generate the general cache tag for all queries on this model's Kind.
      */
-    public function recacheFindQuery()
+    public function getCacheTagForModel(): string
     {
-        // Get the full Key object. This is the most reliable
-        // identifier for caching, as it includes ancestors.
-        $keyObject = $this->getKey();
+        return (string) $this->getConnectionName().':model:'.$this->getTable();
+    }
 
-        if (!$keyObject) {
-            return false; // Should not happen
-        }
-
+    /**
+     * Re-caches the result of a 'find' query for the current model instance.
+     */
+    public function recacheFindQuery(): bool
+    {
         $query = $this->newModelQuery();
 
-        $ancestorKey = Processor::getParentKey($keyObject);
-        if ($ancestorKey) {
-            $query->hasAncestor($ancestorKey);
+        if (!$this->exists) {
+            return false;
         }
 
-        // This is now consistent:
-        // 1. getCacheTagForFind() will serialize the $keyObject path.
-        // 2. recacheFindQuery() in QueryCacheModule will also serialize the $keyObject path.
+        $keyObject = $this->getKey();
+
         return $query->cacheTags([
             $this->getCacheTagForFind($keyObject),
         ])->recacheFindQuery(
@@ -99,65 +93,41 @@ trait QueryCacheable
     }
 
     /**
-     * Get the observer class name that will
-     * observe the changes and will invalidate the cache
-     * upon database change.
-     *
-     * @return string
+     * Set the base cache tags that will be present
+     * on all queries.
      */
-    protected static function getFlushQueryCacheObserver()
+    protected function getCacheBaseTags(): array
     {
-        return FlushQueryCacheObserver::class;
+        return [
+            $this->getCacheTagForModel(),
+        ];
     }
 
-    protected function newBaseQueryBuilder()
+    /**
+     * When invalidating automatically on update, you can specify
+     * which tags to invalidate.
+     *
+     * @param null|string                                   $relation
+     * @param null|\Illuminate\Database\Eloquent\Collection $pivotedModels
+     */
+    public function getCacheTagsToInvalidateOnUpdate($relation = null, $pivotedModels = null): array
     {
-        $connection = $this->getConnection();
+        return [
+            $this->getCacheTagForFind(),
+            $this->getCacheTagForModel(),
+        ];
+    }
 
-        $builder = new QueryBuilder($connection);
-
-        $builder->dontCache();
-
-        if ($this->cacheFor) {
-            $builder->cacheFor($this->cacheFor);
-        }
-
-        if (method_exists($this, 'cacheForValue')) {
-            $builder->cacheFor($this->cacheForValue($builder));
-        }
-
-        if ($this->cacheTags) {
-            $builder->cacheTags($this->cacheTags);
-        }
-
-        if (method_exists($this, 'cacheTagsValue')) {
-            $builder->cacheTags($this->cacheTagsValue($builder));
-        }
-
-        if ($this->cachePrefix) {
-            $builder->cachePrefix($this->cachePrefix);
-        }
-
-        if (method_exists($this, 'cachePrefixValue')) {
-            $builder->cachePrefix($this->cachePrefixValue($builder));
-        }
-
-        if ($this->cacheDriver) {
-            $builder->cacheDriver($this->cacheDriver);
-        }
-
-        if (method_exists($this, 'cacheDriverValue')) {
-            $builder->cacheDriver($this->cacheDriverValue($builder));
-        }
-
-        if ($this->cacheUsePlainKey) {
-            $builder->withPlainKey();
-        }
-
-        if (method_exists($this, 'cacheUsePlainKeyValue')) {
-            $builder->withPlainKey($this->cacheUsePlainKeyValue($builder));
-        }
-
-        return $builder->cacheBaseTags($this->getCacheBaseTags());
+    /**
+     * Override the default Eloquent Builder with our own, which doesn't
+     * apply the parent's QueryCacheModule trait.
+     *
+     * @param \Illuminate\Database\Query\Builder $query
+     *
+     * @return \Illuminate\Database\Eloquent\Builder|static
+     */
+    public function newEloquentBuilder($query)
+    {
+        return new \AffordableMobiles\EloquentDatastore\Eloquent\Builder($query);
     }
 }

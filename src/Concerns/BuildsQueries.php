@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AffordableMobiles\EloquentDatastore\Concerns;
 
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\LazyCollection;
 
 trait BuildsQueries
@@ -15,33 +16,31 @@ trait BuildsQueries
      */
     public function chunk($count, callable $callback): bool
     {
-        $cursor = null;
-        $page   = 1;
+        $page        = 1;
+        $hasAncestor = null !== $this->getQuery()->getAncestor();
 
         do {
-            if (null !== $cursor) {
-                $this->start($cursor);
-            }
+            // Execute the query with the current limit and cursor
+            $results = $this->limit($count)->get();
 
-            $results       = $this->limit($count)->get();
-            $cursor        = $this->lastCursor();
-            $countResults  = $results->count();
+            $countResults = $results->count();
 
             if (0 === $countResults) {
                 break;
             }
 
-            // On each chunk result set, we will pass them to the callback and then let the
-            // developer take care of everything within the callback, which allows us to
-            // keep the memory low for spinning through large result sets for working.
+            // Pass the results to the user's callback
             if (false === $callback($results, $page)) {
                 return false;
             }
 
+            // Prepare the next query with the endCursor from the previous one
+            $this->start($this->getQuery()->endCursor);
+
             unset($results);
 
             ++$page;
-        } while ($countResults === $count);
+        } while ($countResults === $count || ($hasAncestor && $countResults === $count - 1 && !empty($this->getQuery()->endCursor)));
 
         return true;
     }
@@ -50,65 +49,36 @@ trait BuildsQueries
      * Query lazily, by chunks of the given size.
      *
      * @param int $chunkSize
-     *
-     * @return LazyCollection
-     *
-     * @throws \InvalidArgumentException
      */
-    public function lazy($chunkSize = 150)
+    public function lazy($chunkSize = 1000): LazyCollection
     {
         if ($chunkSize < 1) {
-            throw new InvalidArgumentException('The chunk size should be at least 1');
+            throw new \InvalidArgumentException('The chunk size should be at least 1');
         }
 
         return LazyCollection::make(function () use ($chunkSize) {
-            $cursor = null;
-            $page   = 1;
+            $hasAncestor = null !== $this->getQuery()->getAncestor();
 
             while (true) {
-                if (null !== $cursor) {
-                    $this->start($cursor);
+                $results = $this->limit($chunkSize)->get();
+
+                $countResults = $results->count();
+
+                if (0 === $countResults) {
+                    return;
                 }
-                $results       = $this->limit($chunkSize)->get();
-                $cursor        = $this->lastCursor();
-                ++$page;
 
                 foreach ($results as $result) {
                     yield $result;
                 }
 
-                if ($results->count() < $chunkSize) {
+                if ($countResults < $chunkSize && !($hasAncestor && $countResults === $chunkSize - 1 && !empty($this->getQuery()->endCursor))) {
                     return;
                 }
+
+                // Prepare the next iteration with the cursor from the last query
+                $this->start($this->getQuery()->endCursor);
             }
         });
-    }
-
-    public function chunkById($count, callable $callback, $column = null, $alias = null)
-    {
-        throw new \LogicException('Not Implemented');
-
-        return false;
-    }
-
-    public function eachById(callable $callback, $count = 1000, $column = null, $alias = null)
-    {
-        throw new \LogicException('Not Implemented');
-
-        return false;
-    }
-
-    public function lazyById($chunkSize = 1000, $column = null, $alias = null)
-    {
-        throw new \LogicException('Not Implemented');
-
-        return false;
-    }
-
-    public function lazyByIdDesc($chunkSize = 1000, $column = null, $alias = null)
-    {
-        throw new \LogicException('Not Implemented');
-
-        return false;
     }
 }
