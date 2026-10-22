@@ -4,15 +4,24 @@ declare(strict_types=1);
 
 namespace AffordableMobiles\EloquentDatastore\Relations;
 
+use AffordableMobiles\EloquentDatastore\Eloquent\Collection;
 use AffordableMobiles\EloquentDatastore\Eloquent\Model;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Relations\Relation;
 
 class HasManyDescendants extends Relation
 {
     /**
-     * Find a model by its primary key or return a new instance of the related model.
+     * Create a new has many descendants relationship instance.
+     */
+    public function __construct(Builder $query, Model $parent)
+    {
+        parent::__construct($query, $parent);
+    }
+
+    /**
+     * Find a model by its primary key or return new instance of the related model.
      *
      * @param mixed $id
      * @param array $columns
@@ -22,9 +31,7 @@ class HasManyDescendants extends Relation
     public function findOrNew($id, $columns = ['*'])
     {
         if (null === ($instance = $this->find($id, $columns))) {
-            $instance = $this->related->newInstance();
-
-            $this->setForeignAttributes($instance);
+            $instance = $this->make();
         }
 
         return $instance;
@@ -35,12 +42,10 @@ class HasManyDescendants extends Relation
      *
      * @return \Illuminate\Database\Eloquent\Model
      */
-    public function firstOrNew(array $attributes = [], array $values = [])
+    public function firstOrNew(array $attributes = [], \Closure|array $values = [])
     {
         if (null === ($instance = $this->where($attributes)->first())) {
-            $instance = $this->related->newInstance(array_merge($attributes, $values));
-
-            $this->setForeignAttributes($instance);
+            $instance = $this->make(array_merge($attributes, value($values)));
         }
 
         return $instance;
@@ -51,10 +56,10 @@ class HasManyDescendants extends Relation
      *
      * @return \Illuminate\Database\Eloquent\Model
      */
-    public function firstOrCreate(array $attributes = [], array $values = [])
+    public function firstOrCreate(array $attributes = [], \Closure|array $values = [])
     {
         if (null === ($instance = $this->where($attributes)->first())) {
-            $instance = $this->create(array_merge($attributes, $values));
+            $instance = $this->create(array_merge($attributes, value($values)));
         }
 
         return $instance;
@@ -65,39 +70,25 @@ class HasManyDescendants extends Relation
      *
      * @return \Illuminate\Database\Eloquent\Model
      */
-    public function updateOrCreate(array $attributes, array $values = [])
+    public function updateOrCreate(array $attributes, \Closure|array $values = [])
     {
-        return tap($this->firstOrNew($attributes), static function ($instance) use ($values): void {
-            $instance->fill($values);
+        return tap($this->firstOrNew($attributes), function ($instance) use ($values): void {
+            $instance->fill(value($values));
 
-            $instance->save();
+            $this->save($instance);
         });
     }
 
     /**
      * Attach a model instance to the parent model.
      *
-     * @param \Illuminate\Database\Eloquent\Model $model
-     *
      * @return false|\Illuminate\Database\Eloquent\Model
      */
     public function save(Model $model)
     {
-        $this->setForeignAttributes($model);
+        $this->setForeignAttributesForCreate($model);
 
         return $model->save() ? $model : false;
-    }
-
-    /**
-     * Attach a model instance without raising any events to the parent model.
-     *
-     * @param \Illuminate\Database\Eloquent\Model $model
-     *
-     * @return false|\Illuminate\Database\Eloquent\Model
-     */
-    public function saveQuietly(Model $model)
-    {
-        return Model::withoutEvents(fn () => $this->save($model));
     }
 
     /**
@@ -109,18 +100,31 @@ class HasManyDescendants extends Relation
      */
     public function saveMany($models)
     {
-        foreach ($models as &$model) {
-            // Only set the attributes here,
-            // don't actually save individually...
-            $this->setForeignAttributes($model);
+        if ($models instanceof EloquentCollection) {
+            $models = $models->all();
+        } elseif (is_iterable($models) && !\is_array($models)) {
+            $models = iterator_to_array($models);
+        } else {
+            $models = (array) $models;
         }
 
-        // Perform a bulk upsert for better performance
-        // on Datastore...
-        $modelCollection = $this->related->newCollection((array) $models);
-        $modelCollection->save();
+        foreach ($models as $index => $model) {
+            $models[$index] = $this->GetModelWithKey($model);
+        }
 
-        return $modelCollection;
+        return (new Collection($models))->save();
+    }
+
+    /**
+     * Create a new instance of the related model. Allow mass-assignment.
+     *
+     * @return \Illuminate\Database\Eloquent\Model
+     */
+    public function make(array $attributes = [])
+    {
+        return tap($this->related->newInstance($attributes), function ($instance): void {
+            $this->setForeignAttributesForCreate($instance);
+        });
     }
 
     /**
@@ -131,92 +135,18 @@ class HasManyDescendants extends Relation
     public function create(array $attributes = [])
     {
         return tap($this->related->newInstance($attributes), function ($instance): void {
-            $this->setForeignAttributes($instance);
-
-            $instance->save();
+            $this->save($instance);
         });
     }
 
     /**
      * Create a Collection of new instances of the related model.
      *
+     * @param iterable $records
+     *
      * @return Collection
      */
-    public function createMany(iterable $records)
-    {
-        // Create a new instance & fill it with the attributes
-        // and ancestor data, but don't save it individually.
-        $modelCollection = $this->makeMany($records);
-
-        // Perform a bulk upsert for better performance
-        // on Datastore...
-        $modelCollection->save();
-
-        return $modelCollection;
-    }
-
-    /**
-     * Touch all of the related models for the relationship.
-     */
-    public function touch(): void
-    {
-        $model = $this->getRelated();
-
-        if (!$model::isIgnoringTouch()) {
-            // Load in the relations:
-            //  This is NoSQL after all, so we can't
-            //  do a single column update without
-            //  loading in the whole record first.
-            $modelCollection = $this->getResults();
-            // Touch the timestamps but don't
-            // update anything individually...
-            $modelCollection->map(static fn ($entity) => $entity->updateTimestamps());
-            // Perform a bulk upsert for better performance
-            // on Datastore...
-            $modelCollection->save();
-        }
-    }
-
-    /**
-     * Add the constraints for a relationship count query.
-     */
-    public function getRelationExistenceCountQuery(Builder $query, Builder $parentQuery)
-    {
-        throw new \LogicException('Not Implemented');
-
-        return false;
-    }
-
-    /**
-     * Add the constraints for an internal relationship existence query.
-     *
-     * Essentially, these queries compare on column names like whereColumn.
-     *
-     * @param mixed $columns
-     */
-    public function getRelationExistenceQuery(Builder $query, Builder $parentQuery, $columns = ['*'])
-    {
-        throw new \LogicException('Not Implemented');
-
-        return false;
-    }
-
-    /**
-     * Create and return an un-saved instance of the related model.
-     */
-    public function make(array $attributes = []): Model
-    {
-        return tap($this->related->newInstance($attributes), function ($instance): void {
-            $this->setForeignAttributes($instance);
-        });
-    }
-
-    /**
-     * Create and return an un-saved instance of the related models.
-     *
-     * @param iterable $records
-     */
-    public function makeMany($records): Collection
+    public function createMany($records)
     {
         $instances = $this->related->newCollection();
 
@@ -224,7 +154,7 @@ class HasManyDescendants extends Relation
             $instances->push($this->make($record));
         }
 
-        return $instances;
+        return $instances->save();
     }
 
     /**
@@ -233,9 +163,7 @@ class HasManyDescendants extends Relation
     public function addConstraints(): void
     {
         if (static::$constraints) {
-            $query = $this->getRelationQuery();
-
-            $query->hasAncestor($this->getParentKey());
+            $this->query->hasAncestor($this->parent->getKey());
         }
     }
 
@@ -244,45 +172,7 @@ class HasManyDescendants extends Relation
      */
     public function addEagerConstraints(array $models): void
     {
-        throw new \LogicException('Eager loading is not implemented');
-    }
-
-    /**
-     * Get the results of the relationship.
-     *
-     * @param mixed $columns
-     *
-     * @return mixed
-     */
-    public function getResults($columns = ['*'])
-    {
-        return null !== $this->getParentKey()
-                ? $this->query->get($columns)
-                : $this->related->newCollection();
-    }
-
-    /**
-     * Execute the query as a "select" statement.
-     *
-     * @param array $columns
-     *
-     * @return Collection
-     */
-    public function get($columns = ['*'])
-    {
-        return $this->getResults();
-    }
-
-    /**
-     * Run a raw update against the base query.
-     *
-     * @return int
-     */
-    public function rawUpdate(array $attributes = [])
-    {
-        throw new \LogicException('Not Implemented');
-
-        return false;
+        throw new \LogicException('Eager loading is not directly supported for HasManyDescendants via a single query due to Datastore limitations. Eager load will run one query per parent.');
     }
 
     /**
@@ -308,42 +198,96 @@ class HasManyDescendants extends Relation
      *
      * @return array
      */
-    public function match(array $models, Collection $results, $relation)
+    public function match(array $models, EloquentCollection $results, $relation)
     {
-        throw new \LogicException('Eager loading is not implemented');
+        if ($results->isEmpty()) {
+            return $models;
+        }
+
+        // Group the descendants by their parent's key (serialized as JSON path)
+        $dictionary = $results->groupBy(static function (Model $descendant) {
+            $parentKey = $descendant->getAttribute('__parent__');
+
+            return $parentKey ? json_encode($parentKey->path()) : '';
+        })->all();
+
+        // Match the grouped descendants back to their parent models
+        foreach ($models as $model) {
+            $key = json_encode($model->getKey()->path());
+            if (isset($dictionary[$key])) {
+                $model->setRelation(
+                    $relation,
+                    $this->related->newCollection($dictionary[$key]->all())
+                );
+            }
+        }
+
+        return $models;
     }
 
     /**
-     * Get the plain foreign key.
+     * Get the results of the relationship.
      *
-     * @return string
-     */
-    public function getForeignKeyName()
-    {
-        return '__parent__';
-    }
-
-    /**
-     * Get the key value of the parent's local key.
+     * @param array $columns
      *
      * @return mixed
      */
-    public function getParentKey()
+    public function getResults($columns = ['*'])
     {
-        return $this->parent->getKey();
+        return $this->query->get($columns);
+    }
+
+    /**
+     * Execute the query as a "select" statement.
+     *
+     * @param array $columns
+     *
+     * @return EloquentCollection
+     */
+    public function get($columns = ['*'])
+    {
+        return $this->getResults($columns);
+    }
+
+    /**
+     * Get the results for a batch of parent models (for eager loading).
+     */
+    public function getEager(): EloquentCollection
+    {
+        $results = $this->related->newCollection();
+
+        // Since Datastore doesn't support a "WHERE ANCESTOR IN (...)" query,
+        // we must run a separate query for each parent model.
+        foreach ($this->query->getEagerLoads() as $name => $constraints) {
+            if ($name === $this->relationName) {
+                // Temporarily disable constraints to manually loop
+                static::noConstraints(function () use (&$results): void {
+                    foreach ($this->parent as $parentModel) {
+                        $descendants = $parentModel->{$this->relationName}()->get();
+                        $results     = $results->merge($descendants);
+                    }
+                });
+            }
+        }
+
+        return $results;
     }
 
     /**
      * Set the foreign ID for creating a related model.
-     *
-     * @param \Illuminate\Database\Eloquent\Model $model
      */
-    protected function setForeignAttributes(Model $model): void
+    protected function setForeignAttributesForCreate(Model $model): void
     {
-        if ($model->exists) {
-            throw new \LogicException("Can't change ancestor key on a saved model");
-        }
+        $model->setAttribute('__parent__', $this->parent->getKey());
+    }
 
-        $model->setAttribute($this->getForeignKeyName(), $this->getParentKey());
+    /**
+     * Prepare a model instance with its ancestor key set.
+     */
+    protected function GetModelWithKey(Model $model): Model
+    {
+        $this->setForeignAttributesForCreate($model);
+
+        return $model;
     }
 }
