@@ -1,49 +1,48 @@
-name: PHPUnit Tests
+name: Run Tests
 
 on:
   push:
-    branches:
-      - master
+    branches: [ main, master, develop, 'fix/**', 'bug/**' ]
   pull_request:
-    branches:
-      - master
+    branches: [ main, master, develop ]
 
 jobs:
-  test:
-    name: Run PHPUnit Test Suite
-    runs-on: ubuntu-latest
+  tests:
+    runs-on: ubuntu-24.04
 
-    # Use the specific PHP 8.3 Google Cloud Runtime image
-    # We must run as root to install system dependencies (gcloud)
-    container:
-      image: europe-west1-docker.pkg.dev/serverless-runtimes/google-22-full/runtimes/php83:latest
-      options: --user root
+    strategy:
+      fail-fast: false
+      matrix:
+        php: [ '8.3', '8.4' ]
+
+    name: PHP ${{ matrix.php }} Test Suite
 
     steps:
-      - name: Checkout Code
+      - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Install Composer
-        run: |
-          curl -sS https://getcomposer.org/installer -o composer-setup.php
-          php composer-setup.php --install-dir=/usr/local/bin --filename=composer
-          rm composer-setup.php
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: grpc, protobuf
+          coverage: none
 
-      - name: Install gcloud CLI and Datastore Emulator
+      - name: Install Google Cloud SDK and Emulator
         run: |
-          apt-get update -y
-          apt-get install -y apt-transport-https ca-certificates gnupg curl
-          curl https://packages.cloud.google.com/apt/doc/apt-key.gpg | gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg
-          echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" | tee -a /etc/apt/sources.list.d/google-cloud-sdk.list
-          apt-get update -y
+          sudo apt-get update -y
+          sudo apt-get install -y apt-transport-https ca-certificates gnupg curl
+          curl https://packages.cloud.google.com/apt/doc/apt-key.gpg | sudo gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg
+          echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" | sudo tee -a /etc/apt/sources.list.d/google-cloud-sdk.list
+          sudo apt-get update -y
           # Install both the CLI and the datastore-emulator component
-          apt-get install -y google-cloud-cli google-cloud-cli-datastore-emulator openjdk-21-jre-headless
+          sudo apt-get install -y google-cloud-cli google-cloud-cli-datastore-emulator openjdk-21-jre-headless
 
       - name: Install Composer Dependencies
         run: composer install --no-progress --prefer-dist --optimize-autoloader
 
-      - name: Make Test Runner Script Executable
-        run: chmod +x ./.github/run-tests-with-emulator.sh
+      - name: Make test runner script executable
+        run: chmod +x .github/run-tests-with-emulator.sh
 
-      - name: Run Tests
+      - name: Run tests with emulator
         run: ./.github/run-tests-with-emulator.sh
