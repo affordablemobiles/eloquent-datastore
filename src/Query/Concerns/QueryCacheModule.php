@@ -4,36 +4,37 @@ declare(strict_types=1);
 
 namespace AffordableMobiles\EloquentDatastore\Query\Concerns;
 
-use AffordableMobiles\EloquentDatastore\Query\Processor;
 use Google\Cloud\Datastore\Key;
 use Illuminate\Support\Arr;
-use Rennokki\QueryCache\Traits\QueryCacheModule as ParentQueryCacheModule;
+use Rennokki\QueryCache\Concerns\QueryCacheModule as ParentQueryCacheModule;
 
 trait QueryCacheModule
 {
-    use ParentQueryCacheModule {
-        ParentQueryCacheModule::generatePlainCacheKey as parentGeneratePlainCacheKey;
-        ParentQueryCacheModule::getFromQueryCache as parentGetFromQueryCache;
-        ParentQueryCacheModule::getQueryCacheCallback as parentGetQueryCacheCallback;
-    }
+    use ParentQueryCacheModule;
 
     /**
-     * Get the cache key.
-     * Overridden to accept a Key object for the $id parameter.
+     * Lookup a single record or multiple records from the database by Key.
+     *
+     * @param array<int|Key|string>|int|Key|string $key
+     * @param array                                $columns
+     *
+     * @return null|array<string, mixed>|\AffordableMobiles\EloquentDatastore\Collection
      */
-    public function getCacheKey(string $method = 'get', ?Key $id = null): string
+    public function find($key, $columns = ['*'])
     {
-        return $this->getCachePrefix().':'.$this->generatePlainCacheKey($method, $id);
+        return $this->shouldAvoidCache()
+            ? $this->lookup($key, $columns)
+            : $this->getFromQueryCache('find', Arr::wrap($columns), $key);
     }
 
     /**
      * Get the cache from the current query.
      *
-     * @param null|Key|string $id the Key object or scalar ID for find, null otherwise
+     * @param null|string $id
      *
-     * @return mixed
+     * @return array
      */
-    public function getFromQueryCache(string $method = 'get', array $columns = ['*'], Key|string|null $id = null)
+    public function getFromQueryCache(string $method = 'get', array $columns = ['*'], $id = null)
     {
         if (null === $this->columns) {
             $this->columns = $columns;
@@ -44,7 +45,7 @@ trait QueryCacheModule
         $callback = $this->getQueryCacheCallback($method, $columns, $id);
         $time     = $this->getCacheFor();
 
-        if ($time instanceof \DateTimeInterface || (is_numeric($time) && $time > 0)) {
+        if ($time instanceof \DateTime || $time > 0) {
             return $cache->remember($key, $time, $callback);
         }
 
@@ -52,21 +53,43 @@ trait QueryCacheModule
     }
 
     /**
+     * Set a specific key in the query cache for a 'find' query.
+     *
+     * @param Key   $id
+     * @param mixed $value
+     */
+    public function recacheFindQuery($id, $value): bool
+    {
+        if (null === $this->columns) {
+            $this->columns = ['*'];
+        }
+
+        $key   = $this->getCacheKey('find', $id);
+        $cache = $this->getCache();
+        $time  = $this->getCacheFor();
+
+        if ($time instanceof \DateTime || $time > 0) {
+            return $cache->put($key, $value, $time);
+        }
+
+        return $cache->forever($key, $value);
+    }
+
+    /**
      * Get the query cache callback.
      *
-     * @param array|string    $columns
-     * @param null|Key|string $id      the Key object or scalar ID for find, null otherwise
+     * @param array|string $columns
+     * @param null|string  $id
      *
      * @return \Closure
      */
-    public function getQueryCacheCallback(string $method = 'get', $columns = ['*'], Key|string|null $id = null)
+    public function getQueryCacheCallback(string $method = 'get', $columns = ['*'], $id = null)
     {
         return function () use ($method, $columns, $id) {
             $this->avoidCache = true;
 
-            // the function for find() caching accepts different params
             if ('find' === $method) {
-                return $this->find($id, $columns);
+                return $this->lookup($id, $columns);
             }
 
             return $this->{$method}($columns);
@@ -74,78 +97,32 @@ trait QueryCacheModule
     }
 
     /**
-     * Find a model by its primary key.
-     * Overridden for Query Caching.
-     *
-     * @param array $columns
-     * @param mixed $key
-     *
-     * @return mixed
-     */
-    public function find($key, $columns = ['*'])
-    {
-        if (null !== $key) {
-            $key = $this->getKey($key);
-        }
-
-        if (!$this->shouldAvoidCache()) {
-            return $this->getFromQueryCache('find', Arr::wrap($columns), $key);
-        }
-
-        return $this->lookup($key, $columns);
-    }
-
-    /**
-     * Re-cache the model for a find($id) query.
-     *
-     * @param Key|string $id         the Key object or scalar ID
-     * @param array      $attributes the attributes to cache
-     *
-     * @return mixed
-     */
-    public function recacheFindQuery(Key $id, array $attributes)
-    {
-        if (null === $this->columns) {
-            $this->columns = ['*'];
-        }
-
-        $key      = $this->getCacheKey('find', $id);
-        $cache    = $this->getCache();
-        $callback = static fn () => $attributes;
-        $time     = $this->getCacheFor();
-
-        if ($time instanceof \DateTimeInterface || (is_numeric($time) && $time > 0)) {
-            return $cache->remember($key, $time, $callback);
-        }
-
-        return $cache->rememberForever($key, $callback);
-    }
-
-    /**
      * Generate the plain unique cache key for the query.
      *
-     * @param null|Key|string $id the Key object or scalar ID for find, null otherwise
+     * @param null|Key|string $id
      */
-    public function generatePlainCacheKey(string $method = 'get', Key|string|null $id = null, ?string $appends = null): string
+    public function generatePlainCacheKey(string $method = 'get', $id = null, ?string $appends = null): string
     {
         $name = $this->connection->getName();
 
         $keyIdentifierString = 'null';
-        if ('find' === $method && null !== $id) {
-            $id = $this->getKey($id);
-
-            $path = Processor::normalizeKeyPath($id->path());
-
-            $keyIdentifierString = 'key:'.json_encode($path);
+        if (null !== $id) {
+            $id                  = $this->getKey($id);
+            $keyIdentifierString = json_encode($id->path());
         }
-        // If method is not 'find', $id should be null, keep 'null' string.
 
-        $normalizedAncestor = $this->ancestor instanceof Key
-            ? Processor::normalizeKeyPath($this->ancestor->path())
-            : false;
+        $normalizedAncestor = null;
+        if ($this->ancestor instanceof Key) {
+            $normalizedAncestor = json_encode($this->ancestor->path());
+        }
 
-        // Include the serialized key path string in the cache key.
+        // Count has no columns, so it passes true.
+        if (\is_bool($this->columns)) {
+            $this->columns = null;
+        }
+
         return $name.':'.$method.':'.$keyIdentifierString.':'.serialize([
+            $this->from,
             $this->columns,
             $this->offset,
             $this->limit,
@@ -157,6 +134,6 @@ trait QueryCacheModule
             // Note: Where clauses might contain Key objects, PHP's serialize should handle this okay
             $this->wheres,
             $this->orders,
-        ]).serialize($this->getBindings()).$appends; // Bindings likely empty
+        ]).serialize($this->getBindings()).$appends;
     }
 }
