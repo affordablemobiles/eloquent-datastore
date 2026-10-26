@@ -6,64 +6,86 @@ namespace AffordableMobiles\EloquentDatastore\Eloquent;
 
 use Illuminate\Database\Eloquent\Collection as BaseCollection;
 
-/**
- * Custom Eloquent Collection to provide bulk Datastore operations.
- */
 class Collection extends BaseCollection
 {
     /**
-     * Save all models in the collection in a single batch operation.
+     * Reload a fresh model instance from the database for all the entities.
      *
-     * @return $this
-     *
-     * @throws \LogicException
+     * @param array<array-key, string>|string $with
+     * @param mixed                           $without
      */
-    public function save()
+    public function fresh($with = [], $without = []): static
     {
         if ($this->isEmpty()) {
-            return $this;
+            return new static();
+        }
+
+        if (!empty($with) || !empty($without)) {
+            throw new \LogicException('Datastore driver does not support $with or $without on fresh()');
         }
 
         $model = $this->prepareBulkQuery();
 
-        // Check if any saving events are cancelled...
-        $entities = $this->map(static fn ($entity) => $entity->prepareBulkUpsert())->toArray();
-
-        if (\in_array(false, $entities, true)) {
-            return $this;
-        }
-
-        // Remove any empty entries (not dirty) and re-index sequentially...
-        $rEntities = array_values(array_filter($entities));
-
-        if (!empty($rEntities)) {
-            $resultKeys = $model->newQueryWithoutScopes()->_upsert(
-                array_map(static fn ($entity) => $entity['attributes'], $rEntities),
-                array_map(static fn ($entity) => $entity['key'], $rEntities),
-                $model->getQueryOptions(),
-            );
-        } else {
-            $resultKeys = [];
-        }
-
-        // Finish processing the models (events, syncOriginal, etc)...
-        $empty = 0;
-        foreach ($this->items as $index => $item) {
-            if (empty($entities[$index])) {
-                ++$empty;
-                $item->finishSave([]);
-            } else {
-                $item->finishBulkUpsert($resultKeys[$index - $empty]);
-            }
-        }
-
-        return $this;
+        return $model->newQueryWithoutScopes()
+            ->lookup($this->modelKeys())
+        ;
     }
 
     /**
-     * Delete all models in the collection in a single batch operation.
-     *
-     * @return bool
+     * Update all entities in the DB.
+     */
+    public function save()
+    {
+        if ($this->isEmpty()) {
+            return true;
+        }
+
+        $model = $this->prepareBulkQuery();
+
+        // Prepare the models for update...
+        $entities = $this->map(static fn ($entity) => $entity->prepareBulkUpsert())->toArray();
+
+        // Remove any empty entries (not dirty)...
+        $rEntities = array_values(array_filter($entities));
+
+        $resultKeys = $model->newQueryWithoutScopes()->_upsert(
+            array_map(static fn ($entity) => $entity['attributes'], $rEntities),
+            array_map(static fn ($entity) => $entity['key'], $rEntities),
+            $model->getQueryOptions(),
+        );
+
+        $empty = 0;
+        // Finish up by applying any returned auto-generated numeric keys
+        //  to the models in the collection...
+        // This looks complicated as the array of records we actually upserted
+        //  in the query might not match our source collection (shorter array length),
+        //  as we're only inserting ones that are dirty.
+        $this->map(static function ($entity, $index) use (&$empty, $entities, $resultKeys): void {
+            $key = null;
+
+            if (empty($entities[$index])) {
+                ++$empty;
+            } else {
+                $key = $resultKeys[$index - $empty];
+            }
+
+            $entity->finishBulkUpsert($key);
+        });
+
+        return true;
+    }
+
+    /**
+     * Update all entities in the DB:
+     *  Alias for $collection->save().
+     */
+    public function update()
+    {
+        return $this->save();
+    }
+
+    /**
+     * Delete the whole collection.
      */
     public function delete()
     {
@@ -73,41 +95,45 @@ class Collection extends BaseCollection
 
         $model = $this->prepareBulkQuery();
 
+        // Iterate over the models and get their full Key object,
+        // which includes the necessary ancestor path for descendants.
         $keys = $this->map(static fn ($model) => $model->getKey())->all();
 
         $model->newModelQuery()->toBase()->delete($keys);
 
-        foreach ($this->items as $item) {
+        $this->each(static function ($item): void {
             $item->exists = false;
-
-            if (\method_exists($item, 'flushQueryCacheForModel')) {
-                $item->flushQueryCacheForModel();
+            if (\method_exists($item, 'getCacheTagForFind')) {
+                $item->newModelQuery()->flushQueryCacheWithTag(
+                    $item->getCacheTagForFind()
+                );
             }
-
-            if (\method_exists($item, 'flushQueryCacheForFind')) {
-                $item->flushQueryCacheForFind($item->getKey());
+            if (\method_exists($item, 'getCacheBaseTags')) {
+                $item->newModelQuery()->flushQueryCacheWithTag(
+                    $item->getCacheBaseTags()
+                );
             }
-        }
+        });
 
         return true;
     }
 
-    /**
-     * Validates that all models in the collection are of the same type
-     * and returns the first model to build a query from.
-     *
-     * @return Model
-     *
-     * @throws \LogicException
-     */
     protected function prepareBulkQuery()
     {
-        $types = $this->map(static fn ($model) => \get_class($model))->unique();
+        $model = $this->first();
 
-        if ($types->count() > 1) {
-            throw new \LogicException('Unable to create query for collection with mixed types.');
+        if (!$model) {
+            throw new \LogicException('Unable to create query for empty collection.');
         }
 
-        return $this->first();
+        $class = $model::class;
+
+        $this->each(static function ($item) use ($class): void {
+            if (!$item instanceof $class) {
+                throw new \LogicException('Unable to create query for collection with mixed types.');
+            }
+        });
+
+        return $model;
     }
 }
