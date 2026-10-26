@@ -5,77 +5,89 @@ declare(strict_types=1);
 namespace AffordableMobiles\EloquentDatastore\Eloquent;
 
 use AffordableMobiles\EloquentDatastore\Concerns\BuildsQueries;
+use AffordableMobiles\EloquentDatastore\Query\Builder as QueryBuilder;
+use Google\Cloud\Datastore\DatastoreClient;
 use Google\Cloud\Datastore\Key;
 use Illuminate\Contracts\Support\Arrayable;
-use Illuminate\Database\Eloquent\Builder as BaseBuilder;
-use Illuminate\Database\Eloquent\ModelNotFoundException;
-use Illuminate\Support\Arr;
+use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
 
-class Builder extends BaseBuilder
+class Builder extends EloquentBuilder
 {
     use BuildsQueries;
 
     /**
-     * The methods that should be returned from query builder.
-     *
-     * @var array<int, string>
+     * Create a new Eloquent query builder instance.
      */
-    protected $passthru = [
-        'insert', 'insertGetId', 'getBindings', 'toSql',
-        'exists', 'count', 'min', 'max', 'avg', 'sum', 'getConnection',
-        '_upsert', 'lookup', 'getCache', 'getCacheKey',
-    ];
-
-    /**
-     * Get the first record matching the attributes or instantiate it.
-     *
-     * @return \AffordableMobiles\EloquentDatastore\Eloquent\Model|static
-     */
-    public function firstOrNew(array $attributes = [], \Closure|array $values = [])
+    public function __construct(QueryBuilder $query)
     {
-        if (null !== ($instance = $this->where($attributes)->first())) {
-            return $instance;
-        }
-
-        return $this->newModelInstance(array_merge($attributes, value($values)));
+        parent::__construct($query);
     }
 
     /**
-     * Get the first record matching the attributes. If the record is not found, create it.
+     * Get Datastore Connection.
      *
-     * @return \AffordableMobiles\EloquentDatastore\Eloquent\Model|static
+     * @return ConnectionInterface
      */
-    public function firstOrCreate(array $attributes = [], \Closure|array $values = [])
+    public function getConnection()
     {
-        if (null === ($instance = (clone $this)->where($attributes)->first())) {
-            $instance = $this->create(array_merge($attributes, value($values)));
-        }
-
-        return $instance;
+        return $this->query->getConnection();
     }
 
     /**
-     * Create or update a record matching the attributes, and fill it with values.
+     * Get Datastore client.
      *
-     * @return \AffordableMobiles\EloquentDatastore\Eloquent\Model|static
+     * @return DatastoreClient
      */
-    public function updateOrCreate(array $attributes, \Closure|array $values = [])
+    public function getClient()
     {
-        return tap($this->firstOrNew($attributes), static function ($instance) use ($values): void {
-            $instance->fill(value($values))->save();
-        });
+        return $this->query->getConnection()->getClient();
     }
 
     /**
-     * Save a new model and return the instance.
+     * Set a model instance for the model being queried.
      *
-     * @return \AffordableMobiles\EloquentDatastore\Eloquent\Model|$this
+     * @return $this
      */
-    public function create(array $attributes = [])
+    public function setModel(Model $model)
     {
-        return tap($this->newModelInstance($attributes), static function ($instance): void {
-            $instance->save();
-        });
+        $this->model = $model;
+
+        $this->query->from($model->getTable());
+
+        $this->query->namespace($model->getNamespace());
+
+        return $this;
+    }
+
+    /**
+     * Return the end cursor from the last query.
+     */
+    public function lastCursor()
+    {
+        return $this->query->lastCursor();
+    }
+
+    /**
+     * Set the columns to be selected.
+     *
+     * @param array|mixed $columns
+     *
+     * @return $this
+     */
+    public function select($columns = ['*'])
+    {
+        $columns = \is_array($columns) ? $columns : \func_get_args();
+
+        // Translate the key alias before passing to the base builder
+        $translatedColumns = $this->translateKeyAliasForColumns($columns);
+
+        // Call the underlying Query\Builder's select
+        $this->query->select($translatedColumns);
+
+        return $this;
     }
 
     /**
@@ -83,13 +95,13 @@ class Builder extends BaseBuilder
      *
      * @param array|string $columns
      *
-     * @return \AffordableMobiles\EloquentDatastore\Eloquent\Collection|static[]
+     * @return Collection|static[]
      */
     public function get($columns = ['*'])
     {
         $builder = $this->applyScopes();
 
-        $wheres = $builder->getQuery()->wheres ?? [];
+        $wheres = $builder->getQuery()->wheres;
 
         // OPTIMIZATION: Convert single Key lookup to find() (Cached)
         if (
@@ -117,67 +129,51 @@ class Builder extends BaseBuilder
 
             $result = $cleanBuilder->find($key, $effectiveColumns);
 
-            if (null === $result) {
-                return $this->getModel()->newCollection();
+            if ($result instanceof Model) {
+                return $this->getModel()->newCollection([$result]);
             }
 
-            return $this->getModel()->newCollection([$result]);
+            return $this->getModel()->newCollection();
         }
 
-        // Standard execution
-        $models = $builder->getModels($columns);
-
-        if ($builder->getQuery()->isKeysOnly()) {
-            return $models;
-        }
-
-        if (\count($models) > 0) {
-            $models = $builder->eagerLoadRelations($models);
-        }
-
-        return $builder->getModel()->newCollection($models);
+        return parent::get($columns);
     }
 
-    /**
-     * Find a model by its primary key.
-     *
-     * @param mixed $id
-     * @param array $columns
-     *
-     * @return null|\AffordableMobiles\EloquentDatastore\Eloquent\Collection|\AffordableMobiles\EloquentDatastore\Eloquent\Model|static|static[]
-     */
     public function find($id, $columns = ['*'])
     {
-        if (\is_array($id) || $id instanceof Arrayable) {
-            return $this->findMany($id, $columns);
+        if (null === $id) {
+            return null;
         }
 
-        // Ensure a full Key is constructed, respecting any ancestors set on the query.
+        $translatedColumns = $this->translateKeyAliasForColumns(
+            \is_array($columns) ? $columns : [$columns]
+        );
+
         $key = $this->model->getKey($id);
-        if (!empty($this->query->ancestor) && !isset($key->path()[1])) {
-            $key->ancestorKey($this->query->ancestor);
-        }
 
-        $result = $this->query->find($key, $columns);
+        $result = $this->query->cacheTags([
+            $this->model->getCacheTagForFind($key),
+        ])->find(
+            $key,
+            $translatedColumns,
+        );
 
         if (null === $result) {
             return null;
         }
 
-        if ($this->query->isKeysOnly()) {
-            return $result['__key__'];
-        }
-
-        return $this->hydrate([$result])->first();
+        return $this->hydrate([
+            $result,
+        ])->first();
     }
 
     /**
      * Find multiple models by their primary keys.
      *
-     * @param Arrayable|array $ids
+     * @param array|Arrayable $ids
      * @param array           $columns
      *
-     * @return \AffordableMobiles\EloquentDatastore\Eloquent\Collection
+     * @return Collection
      */
     public function findMany($ids, $columns = ['*'])
     {
@@ -187,68 +183,93 @@ class Builder extends BaseBuilder
             return $this->model->newCollection();
         }
 
-        // Ensure full Keys are constructed for all IDs.
-        $keys = array_map(function ($id) {
-            $key = $this->model->getKey($id);
-            if (!empty($this->query->ancestor) && !isset($key->path()[1])) {
-                $key->ancestorKey($this->query->ancestor);
-            }
-
-            return $key;
-        }, $ids);
-
-        $results = $this->query->lookup($keys, $columns);
-
-        if ($this->query->isKeysOnly()) {
-            return $results;
-        }
-
-        return $this->hydrate($results->all());
+        return $this->lookup($ids, $columns);
     }
 
-    /**
-     * Find a model by its primary key or throw an exception.
-     *
-     * @param mixed $id
-     * @param array $columns
-     *
-     * @return \AffordableMobiles\EloquentDatastore\Eloquent\Collection|\AffordableMobiles\EloquentDatastore\Eloquent\Model|static|static[]
-     *
-     * @throws ModelNotFoundException
-     */
-    public function findOrFail($id, $columns = ['*'])
+    public function _upsert(array $values, $keys, $options = [])
     {
-        $result = $this->find($id, $columns);
+        return $this->query->_upsert($values, $keys, $options);
+    }
 
-        $id = $id instanceof Arrayable ? $id->toArray() : $id;
-
-        if (\is_array($id)) {
-            if (\count($result) === \count(array_unique($id))) {
-                return $result;
-            }
-        } elseif (null !== $result) {
-            return $result;
+    public function lookup($key, $columns = ['*'])
+    {
+        if (empty($columns)) {
+            $columns = ['*'];
         }
 
-        throw (new ModelNotFoundException())->setModel(
-            \get_class($this->model),
-            $id
+        $translatedColumns = $this->translateKeyAliasForColumns(
+            \is_array($columns) ? $columns : [$columns]
         );
+
+        if (\is_array($key)) {
+            $key = array_map(fn ($id) => $id instanceof Key ? $id : $this->model->getKey($id), $key);
+
+            $results = $this->query->lookup($key, $translatedColumns);
+
+            return $this->hydrate($results);
+        }
+
+        $key = $key instanceof Key ? $key : $this->model->getKey($key);
+
+        $result = $this->query->find(
+            $key,
+            $translatedColumns,
+        );
+
+        if (null === $result) {
+            return null;
+        }
+
+        return $this->hydrate([
+            $result,
+        ])->first();
     }
 
     /**
-     * Add a basic where clause to the query, remapping the model's primary key
-     * to a Datastore Key lookup.
+     * Get the first record matching the attributes or instantiate it.
      *
-     * @param array|\Closure|\Illuminate\Database\Query\Expression|string $column
-     * @param mixed                                                       $operator
-     * @param mixed                                                       $value
-     * @param string                                                      $boolean
+     * @return Model|static
+     */
+    public function firstOrNew(array $attributes = [], \Closure|array $values = [])
+    {
+        if (null !== ($instance = $this->where($attributes)->first())) {
+            return $instance;
+        }
+
+        return $this->newModelInstance(array_merge($attributes, value($values)));
+    }
+
+    /**
+     * Get the first record matching the attributes or create it.
+     *
+     * @param (\Closure(): array)|array $values
+     *
+     * @return Model|static
+     */
+    public function firstOrCreate(array $attributes = [], \Closure|array $values = [])
+    {
+        if (null !== ($instance = $this->where($attributes)->first())) {
+            return $instance;
+        }
+
+        return tap($this->newModelInstance(array_merge($attributes, value($values))), static function ($instance): void {
+            $instance->save();
+        });
+    }
+
+    /**
+     * Add a basic where clause to the query.
+     *
+     * @param array|\Closure|string $column
+     * @param mixed                 $operator
+     * @param mixed                 $value
+     * @param string                $boolean
      *
      * @return $this
      */
     public function where($column, $operator = null, $value = null, $boolean = 'and')
     {
+        // Get the model's primary key name (e.g., 'id' or 'uuid')
         $keyName = $this->model->getKeyName();
 
         // Case 1: where(['uuid' => '123', 'name' => 'John'])
@@ -278,25 +299,20 @@ class Builder extends BaseBuilder
             }
 
             $key = $value instanceof Key ? $value : $this->model->getKey($value);
-            if (!empty($this->query->ancestor) && !isset($key->path()[1])) {
-                $key->ancestorKey($this->query->ancestor);
-            }
 
-            $this->query->where('__key__', $operator, $key, $boolean);
-
-            return $this;
+            return parent::where('__key__', $operator, $key, $boolean);
         }
 
-        // Case 3: Standard column ('name', 'John') or Closure
-        return parent::where(...\func_get_args());
+        // Case 3: All other queries (e.g., where('name', ...))
+        return parent::where($column, $operator, $value, $boolean);
     }
 
     /**
      * Add an "or where" clause to the query.
      *
-     * @param array|\Closure|\Illuminate\Database\Query\Expression|string $column
-     * @param mixed                                                       $operator
-     * @param mixed                                                       $value
+     * @param array|\Closure|string $column
+     * @param mixed                 $operator
+     * @param mixed                 $value
      *
      * @return $this
      */
@@ -312,43 +328,41 @@ class Builder extends BaseBuilder
     }
 
     /**
-     * Add a where clause on the primary key to the query.
+     * Add a "where key" clause to the query.
      *
-     * @param mixed  $id
-     * @param string $boolean
+     * @param mixed $id
+     * @param mixed $boolean
      *
      * @return $this
      */
     public function whereKey($id, $boolean = 'and')
     {
-        if ($id instanceof Model) {
-            $id = $id->getKey();
-        }
-
-        if (\is_array($id) || $id instanceof Arrayable) {
-            $ids  = $id instanceof Arrayable ? $id->toArray() : $id;
-            $keys = array_map(function ($singleId) {
-                if ($singleId instanceof Model) {
-                    $singleId = $singleId->getKey();
-                }
-
-                $key = $this->model->getKey($singleId);
-                if (!empty($this->query->ancestor) && !isset($key->path()[1])) {
-                    $key->ancestorKey($this->query->ancestor);
-                }
-
-                return $key;
-            }, $ids);
-
-            $this->query->whereIn('__key__', $keys, $boolean);
+        if ($id instanceof Key) {
+            $this->query->where('__key__', '=', $id, $boolean);
 
             return $this;
         }
 
-        $key = $this->model->getKey($id);
-        if (!empty($this->query->ancestor) && !isset($key->path()[1])) {
-            $key->ancestorKey($this->query->ancestor);
+        if (\is_array($id) || $id instanceof Arrayable) {
+            $id = $id instanceof Arrayable ? $id->toArray() : $id;
+
+            // Datastore does not support 'IN' queries on the key.
+            // This is a limitation. We can only support a single key.
+            if (\count($id) > 1) {
+                throw new \LogicException('Datastore does not support WHERE KEY IN (...) queries. Use lookup() instead.');
+            }
+
+            if (empty($id)) {
+                // Emulate a "where 1=0" by filtering on null
+                $this->query->where('__key__', '=', null, $boolean);
+
+                return $this;
+            }
+
+            $id = head($id);
         }
+
+        $key = $this->model->getKey($id);
 
         $this->query->where('__key__', '=', $key, $boolean);
 
@@ -358,20 +372,31 @@ class Builder extends BaseBuilder
     /**
      * Create a collection of models from plain arrays.
      *
-     * @return \AffordableMobiles\EloquentDatastore\Eloquent\Collection
+     * @return Collection<int, TModel>
      */
     public function hydrate(array $items)
     {
         $instance = $this->newModelInstance();
 
-        $effectiveColumns = $this->query->columns ?? $this->query->lastQueryColumns;
-        $isPartial        = !empty($effectiveColumns) && ['*'] !== $effectiveColumns;
+        // Check if the query was a projection (partial load)
+        // If columns is set and not just '*', it's partial.
+        $isPartial = !empty($this->query->columns) && $this->query->columns !== ['*'];
 
-        return $instance->newCollection(array_map(function ($item) use ($instance, $isPartial) {
+        // Also check if keysOnly mode was enabled on the underlying query builder
+        if ($this->query instanceof QueryBuilder && $this->query->isKeysOnly()) {
+            $isPartial = true;
+        }
+
+        return $instance->newCollection(array_map(static function ($item) use ($instance, $isPartial, $items) {
             $model = $instance->newFromBuilder($item);
 
+            // Mark the model as partial so save() can block updates to prevent data loss
             if ($isPartial) {
                 $model->isPartial = true;
+            }
+
+            if (\count($items) > 1) {
+                $model->preventsLazyLoading = Model::preventsLazyLoading();
             }
 
             return $model;
@@ -379,20 +404,31 @@ class Builder extends BaseBuilder
     }
 
     /**
-     * Get the hydrated models without eager loading.
+     * Translates the dynamic $primaryKey alias (e.g., 'uuid') to the
+     * base query builder's hardcoded 'id' alias.
      *
-     * @param array|string $columns
-     *
-     * @return \AffordableMobiles\EloquentDatastore\Eloquent\Model[]|static[]
+     * @return array
      */
-    public function getModels($columns = ['*'])
+    private function translateKeyAliasForColumns(array $columns)
     {
-        $results = $this->query->get($columns);
+        // Get the model's dynamic primary key name (e.g., 'uuid')
+        $modelKeyName = $this->model->getKeyName();
 
-        if ($this->query->isKeysOnly()) {
-            return $results->all();
+        // Get the model-agnostic hardcoded key name
+        $baseKeyName = 'id';
+
+        // If the names are the same, no translation is needed.
+        if ($modelKeyName === $baseKeyName) {
+            return $columns;
         }
 
-        return $this->hydrate($results->all())->all();
+        // Remap the dynamic key to the base key for the query
+        return array_map(static function ($column) use ($modelKeyName, $baseKeyName) {
+            if (\is_string($column) && $column === $modelKeyName) {
+                return $baseKeyName;
+            }
+
+            return $column;
+        }, $columns);
     }
 }
