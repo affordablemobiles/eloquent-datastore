@@ -103,15 +103,11 @@ class Collection extends BaseCollection
 
         $this->each(static function ($item): void {
             $item->exists = false;
-            if (\method_exists($item, 'getCacheTagForFind')) {
-                $item->newModelQuery()->flushQueryCacheWithTag(
-                    $item->getCacheTagForFind()
-                );
-            }
-            if (\method_exists($item, 'getCacheBaseTags')) {
-                $item->newModelQuery()->flushQueryCacheWithTag(
-                    $item->getCacheBaseTags()
-                );
+            if (\method_exists($item, 'getCacheTagsToInvalidateOnUpdate')) {
+                $baseQuery = $item->newModelQuery()->toBase();
+                foreach ($item->getCacheTagsToInvalidateOnUpdate() as $tag) {
+                    $baseQuery->flushQueryCacheWithTag((string) $tag);
+                }
             }
         });
 

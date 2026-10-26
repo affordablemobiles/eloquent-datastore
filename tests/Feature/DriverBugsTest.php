@@ -90,10 +90,12 @@ final class DriverBugsTest extends TestCase
 
     public function testUpsertWithSingleKeyArrayAndArrayFirstAttribute(): void
     {
-        $order = Order::create([
+        $order = new Order();
+        $order->forceFill([
             'tags'   => ['tag1'],
             'status' => 'pending',
         ]);
+        $order->save();
 
         Order::query()->toBase()->_upsert(
             [
@@ -110,10 +112,12 @@ final class DriverBugsTest extends TestCase
 
     public function testPartialProtectionSetWhenColumnsPassedToFindManyAndSelectWhereKey(): void
     {
-        $order = Order::create([
+        $order = new Order();
+        $order->forceFill([
             'tags'   => ['a'],
             'status' => 'pending',
         ]);
+        $order->save();
 
         $partialFind = Order::find($order->id, ['status']);
         self::assertTrue($partialFind->isPartial);
@@ -131,8 +135,13 @@ final class DriverBugsTest extends TestCase
 
     public function testGreaterThanOperatorWithoutTabAndUppercaseOrderBy(): void
     {
-        Order::create(['total' => 10]);
-        Order::create(['total' => 50]);
+        $first = new Order();
+        $first->forceFill(['total' => 10]);
+        $first->save();
+
+        $second = new Order();
+        $second->forceFill(['total' => 50]);
+        $second->save();
 
         $results = Order::where('total', 'GREATER_THAN', 20)->orderBy('total', 'DESC')->get();
         self::assertCount(1, $results);
