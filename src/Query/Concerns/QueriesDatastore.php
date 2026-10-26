@@ -4,129 +4,121 @@ declare(strict_types=1);
 
 namespace AffordableMobiles\EloquentDatastore\Query\Concerns;
 
+use AffordableMobiles\EloquentDatastore\Client\DatastoreClient;
 use AffordableMobiles\EloquentDatastore\Collection;
-use Google\Cloud\Datastore\Entity;
+use Google\Cloud\Core\ExponentialBackoff;
 use Google\Cloud\Datastore\Key;
-use Google\Cloud\Datastore\PropertyMask;
-use Illuminate\Contracts\Support\Arrayable;
-use Illuminate\Pagination\Paginator;
+use Google\Cloud\Datastore\Query\Query;
+use Google\Cloud\Datastore\V1\PropertyMask;
+use Illuminate\Contracts\Pagination\CursorPaginator;
+use Illuminate\Database\Query\Builder as BaseBuilder;
+use Illuminate\Pagination\Cursor;
 use Illuminate\Support\Arr;
 use Illuminate\Support\LazyCollection;
 
 trait QueriesDatastore
 {
     /**
-     * The columns used by the most recent lookup/get execution.
+     * Retrieve a single entity using key.
      *
-     * @var null|array
-     */
-    public $lastQueryColumns;
-
-    /**
-     * Lookup a single record or multiple records from the database by Key.
-     *
-     * @param array<int|Key|string>|int|Key|string $key
-     * @param array                                $columns
-     *
-     * @return null|array<string, mixed>|Collection
+     * @param mixed $key
+     * @param mixed $columns
      */
     public function lookup($key, $columns = ['*'])
     {
-        $this->lastQueryColumns = $this->columns ?? Arr::wrap($columns);
+        $wrappedColumns = Arr::wrap($columns);
+        if (null === $this->columns && ['*'] !== $wrappedColumns) {
+            $this->columns = $wrappedColumns;
+        }
 
-        $result = $this->onceWithColumns(Arr::wrap($columns), function () use ($key) {
-            $keys = [];
-            if (\is_array($key)) {
-                if (empty($key)) {
-                    return [];
-                }
-                if ($key[array_key_first($key)] instanceof Key) {
-                    $keys = array_values($key);
-                } else {
-                    foreach ($key as $id) {
-                        $keys[] = $this->getKey($id);
-                    }
-                }
-            } elseif ($key instanceof Key) {
-                $keys = [$key];
-            } else {
-                $keys = [$this->getKey($key)];
+        return $this->onceWithColumns($wrappedColumns, function () use ($key) {
+            if (\in_array('*', $this->columns, true)) {
+                $this->columns = [];
             }
 
-            $options = [
-                'className' => Entity::class,
-                'ReadTime'  => $this->readTime,
+            $clientOptions = [];
+
+            if ($this->keysOnly) {
+                $clientOptions['propertyMask'] = (new PropertyMask())
+                    ->setPaths(['__key__'])
+                ;
+            } elseif (!empty($this->columns)) {
+                $properties = array_filter($this->columns, static fn ($col) => 'id' !== $col);
+
+                if (!empty($properties)) {
+                    $clientOptions['propertyMask'] = (new PropertyMask())
+                        ->setPaths($properties)
+                    ;
+                }
+            }
+
+            $logQuery    = 'datastore:lookup'.(\is_array($key) ? 'Batch' : '');
+            $logBindings = [
+                'keys'    => \is_array($key) ? array_map(static fn (Key $k) => $k->path(), $key) : $key->path(),
+                'options' => $clientOptions,
             ];
 
-            if (!empty($this->columns) && ['*'] !== $this->columns) {
-                $options['propertyMask'] = new PropertyMask($this->columns);
-            }
+            return $this->connection->runWithLogging($logQuery, $logBindings, function () use ($key, $clientOptions) {
+                if (\is_array($key)) {
+                    $result = (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
+                        [$this->getClient(), 'lookupBatch'],
+                        [$key, $clientOptions],
+                    );
 
-            $results = $this->getClient()->lookupBatch($keys, $options);
+                    return array_map(fn ($res) => $this->processor->processSingleResult($this, $res), $result['found'] ?? []);
+                }
 
-            if (!isset($results['found'])) {
-                return [];
-            }
+                $result = (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
+                    [$this->getClient(), 'lookup'],
+                    [$key, $clientOptions],
+                );
 
-            return $this->processor->processResults($this, $results);
+                if (!$result || empty($result)) {
+                    return null;
+                }
+
+                return $this->processor->processSingleResult($this, $result);
+            });
         });
-
-        if (!\is_array($key)) {
-            return $result[0] ?? null;
-        }
-
-        if ($this->keysOnly) {
-            return (new Collection($result))->pluck('__key__');
-        }
-
-        return new Collection($result);
     }
 
-    /**
-     * Find a model by its primary key.
-     * Alias for lookup().
-     *
-     * @param mixed $key
-     * @param array $columns
-     *
-     * @return null|array<string, mixed>|Collection
-     */
-    public function find($key, $columns = ['*'])
-    {
-        return $this->lookup($key, $columns);
-    }
-
-    /**
-     * Execute the query as a "select" statement.
-     *
-     * @param array|string $columns
-     *
-     * @return Collection
-     */
     public function get($columns = ['*'])
     {
-        $this->lastQueryColumns = $this->columns ?? Arr::wrap($columns);
+        $wrappedColumns = Arr::wrap($columns);
+        if (null === $this->columns && ['*'] !== $wrappedColumns) {
+            $this->columns = $wrappedColumns;
+        }
 
-        $results = $this->onceWithColumns(Arr::wrap($columns), function () {
-            $options = [
-                'className'   => Entity::class,
-                'namespaceId' => $this->namespaceId,
-                'ReadTime'    => $this->readTime,
-            ];
-
-            $query = $this->getClient()->query($options);
-
-            $query->kind($this->from);
-
-            if (null !== $this->columns && ['*'] !== $this->columns) {
-                $query->projection($this->columns);
+        return $this->onceWithColumns($wrappedColumns, function () {
+            if (\in_array('*', $this->columns, true)) {
+                $this->columns = [];
             }
 
-            if ($this->distinct) {
-                if (!\is_array($this->columns) || ['*'] === $this->columns) {
-                    throw new \LogicException('Must specify columns to use distinct');
+            $query = $this->getClient()->query()->kind($this->from)
+                ->projection($this->columns)
+                ->offset($this->offset)
+                ->limit($this->limit)
+            ;
+
+            if ($this->keysOnly) {
+                $query->keysOnly();
+            }
+
+            if ($this->ancestor instanceof Key) {
+                $query->hasAncestor($this->ancestor);
+            }
+
+            if (false !== $this->startCursor && null !== $this->startCursor) {
+                $query->start($this->startCursor);
+            }
+
+            if (true === $this->distinct) {
+                if (empty($this->columns)) {
+                    throw new \LogicException('must specify columns for distinct query');
                 }
                 $query->distinctOn($this->columns);
+            } elseif (\is_array($this->distinct)) {
+                $query->distinctOn($this->distinct);
             }
 
             if (\is_array($this->wheres) && \count($this->wheres)) {
@@ -145,45 +137,35 @@ trait QueriesDatastore
 
             if (\is_array($this->orders) && \count($this->orders)) {
                 foreach ($this->orders as $order) {
-                    $query->order(
-                        $order['column'],
-                        'DESC' === strtoupper($order['direction'])
-                            ? $query::ORDER_DESCENDING
-                            : $query::ORDER_ASCENDING
-                    );
+                    $direction = 'DESC' === strtoupper($order['direction']) ? Query::ORDER_DESCENDING : Query::ORDER_ASCENDING;
+                    $query->order($order['column'], $direction);
                 }
             }
 
-            if (null !== $this->offset) {
-                $query->offset($this->offset);
-            }
+            $logQuery    = 'datastore:runQuery';
+            $logBindings = [
+                'kind'       => $this->from,
+                'projection' => $this->columns,
+                'wheres'     => $this->wheres,
+                'orders'     => $this->orders,
+                'limit'      => $this->limit,
+                'offset'     => $this->offset,
+                'ancestor'   => $this->ancestor instanceof Key ? $this->ancestor->path() : false,
+                'keysOnly'   => $this->keysOnly,
+                'distinctOn' => $this->distinct,
+                'options'    => $this->getClientOptions(),
+            ];
 
-            if (null !== $this->limit) {
-                $query->limit($this->limit);
-            }
+            $results = $this->connection->runWithLogging($logQuery, $logBindings, fn () => (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
+                [$this->getClient(), 'runQuery'],
+                [$query, $this->getClientOptions()]
+            ));
 
-            if ($this->keysOnly) {
-                $query->keys();
-            }
+            $results         = $this->processor->processResults($this, $results, $this->ancestor);
+            $this->endCursor = $results['cursor'];
 
-            if (null !== $this->ancestor) {
-                $query->hasAncestor($this->ancestor);
-            }
-
-            if (null !== $this->startCursor) {
-                $query->start($this->startCursor);
-            }
-
-            $results = $this->getClient()->runQuery($query, $options);
-
-            return $this->processor->processResults($this, $results, $this->ancestor);
+            return $results['results'];
         });
-
-        if ($this->keysOnly) {
-            return (new Collection($results))->pluck('__key__');
-        }
-
-        return new Collection($results);
     }
 
     /**
@@ -196,21 +178,16 @@ trait QueriesDatastore
      */
     public function pluck($column, $key = null)
     {
-        // First, we will need to select the results of the query accounting for the
-        // given columns / key. Once we have the results, we will be able to take
-        // the results and get the exact data that was requested for the query.
-        $queryResult = $this->onceWithColumns(
-            null === $key ? [$column] : [$column, $key],
-            function () {
-                return $this->get();
-            }
-        );
+        $queryResult = $this->get(null === $key ? [$column] : [$column, $key]);
 
-        if ($queryResult->isEmpty()) {
+        if (empty($queryResult)) {
+            return collect();
+        }
+        if ($queryResult instanceof Collection && $queryResult->isEmpty()) {
             return collect();
         }
 
-        $firstRow = $queryResult->first();
+        $firstRow = $queryResult instanceof Collection ? $queryResult->first() : reset($queryResult);
 
         return \is_array($firstRow)
                     ? $this->pluckFromArrayColumn($queryResult, $column, $key)
@@ -218,33 +195,26 @@ trait QueriesDatastore
     }
 
     /**
-     * Execute a query for a single record by ID, or execute the query and get the first result.
-     *
-     * @param array $columns
-     *
-     * @return null|array<string, mixed>|mixed
+     * Key Only Query.
      */
-    public function first($columns = ['*'])
+    public function getKeys()
     {
-        return $this->take(1)->get($columns)->first();
+        return $this->keys()->get()->pluck('__key__');
     }
 
     /**
-     * Delete records from the database.
-     *
-     * @param mixed $key
-     *
-     * @return int
+     * Key Only Query.
      */
+    public function keysOnly()
+    {
+        return $this->keys();
+    }
+
     public function delete($key = null)
     {
         if (null === $key) {
             $keys = $this->keys()->get()->pluck('__key__')->toArray();
         } else {
-            if ($key instanceof Arrayable) {
-                $key = $key->toArray();
-            }
-
             if (\is_array($key) && empty($key)) {
                 return 0;
             }
@@ -252,36 +222,31 @@ trait QueriesDatastore
             if ($key instanceof Key || (\is_array($key) && reset($key) instanceof Key) || empty($this->from)) {
                 $keys = Arr::wrap($key);
             } else {
-                $keys = [];
-                foreach (Arr::wrap($key) as $id) {
-                    $keys[] = $this->getKey($id);
+                if (\is_array($key)) {
+                    $keys = array_map(fn ($id) => $this->getKey($id), $key);
+                } else {
+                    $keys = [$this->getKey($key)];
                 }
             }
         }
 
-        if (empty($keys)) {
-            return 0;
-        }
+        $logQuery    = 'datastore:deleteBatch';
+        $logBindings = [
+            'keys' => array_map(static fn (Key $k) => $k->path(), $keys),
+        ];
 
-        return $this->getClient()->deleteBatch(array_values($keys));
+        return $this->connection->runWithLogging($logQuery, $logBindings, fn () => (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
+            [$this->getClient(), 'deleteBatch'],
+            [$keys]
+        ));
     }
 
-    /**
-     * Insert a new record into the database.
-     *
-     * @param array $options
-     *
-     * @return bool
-     */
     public function insert(array $values, $options = [])
     {
         if (empty($this->from)) {
-            throw new \LogicException('No kind specified');
+            throw new \LogicException('No kind/table specified');
         }
 
-        // Since every insert gets treated like a batch insert, we will make sure the
-        // bindings are structured in a way that is convenient when building these
-        // inserts statements by verifying these elements are actually an array.
         if (empty($values)) {
             return true;
         }
@@ -290,111 +255,120 @@ trait QueriesDatastore
             $values = [$values];
         } else {
             $values = array_values($values);
+            foreach ($values as $skey => $svalue) {
+                ksort($svalue);
+                $values[$skey] = $svalue;
+            }
         }
 
-        $options = array_merge($options, [
-            'className' => Entity::class,
-        ]);
+        $this->applyBeforeQueryCallbacks();
 
         $entities = [];
-        foreach ($values as $value) {
+
+        foreach ($values as $index => $value) {
+            $key = null;
+
             if (isset($value['id'])) {
+                $key = $this->getKey($value['id'], [
+                    'identifierType' => Key::TYPE_NAME,
+                ]);
                 unset($value['id']);
+            } elseif (isset($value['__key__'])) {
+                $key = $value['__key__'] instanceof Key ? $value['__key__'] : null;
+                unset($value['__key__']);
             }
 
-            if (isset($value['__key__']) && $value['__key__'] instanceof Key) {
-                $key = $value['__key__'];
-                unset($value['__key__']);
-            } else {
-                $key = $this->getKey();
+            if (null === $key) {
+                $key = $this->getKey(null);
             }
 
             $entities[] = $this->getClient()->entity($key, $value, $options);
         }
 
-        // Finally, we will run this query against the database connection and return
-        // the results. We will have to also Flatten these bindings before running
-        // the query so they are all in one huge, flattened array for execution.
-        return !empty($this->getClient()->insertBatch($entities));
+        $logQuery    = 'datastore:insertBatch';
+        $logBindings = [
+            'count' => \count($entities),
+            'keys'  => array_map(static fn ($e) => $e->key()->path(), $entities),
+        ];
+
+        $result = $this->connection->runWithLogging($logQuery, $logBindings, fn () => (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
+            [$this->getClient(), 'insertBatch'],
+            [$entities]
+        ));
+
+        return false !== $result;
     }
 
     /**
      * Insert a new record and get the value of the primary key.
      *
      * @param null|string $sequence
-     * @param array       $options
-     *
-     * @return Key
+     * @param mixed       $options
      */
-    public function insertGetId(array $values, $sequence = null, $options = [])
+    public function insertGetId(array $values, $sequence = null, $options = []): Key
     {
         if (empty($this->from)) {
-            throw new \LogicException('No kind specified');
+            throw new \LogicException('No kind/table specified');
         }
 
-        $options = array_merge($options, [
-            'className' => Entity::class,
-        ]);
+        $key = null;
 
         if (isset($values['id'])) {
-            unset($values['id']);
+            throw new \LogicException('insertGetId with key set');
+        }
+        if (isset($values['__key__'])) {
+            $key = $values['__key__'] instanceof Key ? $values['__key__'] : null;
+            unset($values['__key__']);
         }
 
-        if (isset($values['__key__']) && $values['__key__'] instanceof Key) {
-            $key = $values['__key__'];
-            unset($values['__key__']);
-        } else {
-            $key = $this->getKey();
+        if (null === $key) {
+            $key = $this->getKey(null);
         }
 
         $entity = $this->getClient()->entity($key, $values, $options);
 
-        return $this->getClient()->insert($entity);
+        $logQuery    = 'datastore:insert';
+        $logBindings = [
+            'key' => $entity->key()->path(),
+        ];
+
+        return $this->connection->runWithLogging($logQuery, $logBindings, fn () => (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
+            [$this->getClient(), 'insert'],
+            [$entity]
+        ));
     }
 
-    /**
-     * Update a record in the database, or insert it if it doesn't exist.
-     *
-     * @param array<Key>|Key $keys
-     * @param array          $options
-     *
-     * @return array<Key>|bool
-     */
     public function _upsert(array $values, $keys, $options = [])
     {
         if (empty($this->from)) {
-            throw new \LogicException('No kind specified');
+            throw new \LogicException('No kind/table specified');
         }
 
         if (!\is_array($keys)) {
-            if (null === $keys) {
+            if (empty($values) && null === $keys) {
                 return true;
             }
-
             $keys   = [$keys];
             $values = [$values];
+        } elseif (empty($values) && empty($keys)) {
+            return true;
+        } elseif (!$this->isBatchValuesArray($values)) {
+            $values = [$values];
         } else {
-            if (empty($keys) && empty($values)) {
-                return true;
-            }
-
-            if (!$this->isBatchValuesArray($values)) {
-                $values = [$values];
-            }
-
             $keys   = array_values($keys);
             $values = array_values($values);
+            foreach ($values as $skey => $svalue) {
+                ksort($svalue);
+                $values[$skey] = $svalue;
+            }
         }
 
         if (\count($keys) !== \count($values)) {
             throw new \LogicException('key count mismatch');
         }
 
-        $options = array_merge($options, [
-            'className' => Entity::class,
-        ]);
-
         $entities = [];
+
         foreach ($values as $index => $value) {
             if (isset($value['id'])) {
                 unset($value['id']);
@@ -402,25 +376,32 @@ trait QueriesDatastore
 
             $key = $keys[$index];
 
-            if (!($key instanceof Key)) {
-                throw new \LogicException('not instance of key');
+            if ($key instanceof Key) {
+                $entities[] = $this->getClient()->entity($key, $value, $options);
+            } else {
+                throw new \LogicException('invalid key');
             }
-
-            $entities[] = $this->getClient()->entity($key, $value, $options);
         }
 
-        return $this->getClient()->upsertBatch($entities);
+        $logQuery    = 'datastore:upsertBatch';
+        $logBindings = [
+            'count' => \count($entities),
+            'keys'  => array_map(static fn ($e) => $e->key()->path(), $entities),
+        ];
+
+        return $this->connection->runWithLogging($logQuery, $logBindings, fn () => (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
+            [$this->getClient(), 'upsertBatch'],
+            [$entities]
+        ));
     }
 
     /**
-     * Paginate the given query into a simple paginator using cursor pagination.
+     * @param null|int           $perPage
+     * @param array              $columns
+     * @param string             $cursorName
+     * @param null|Cursor|string $cursor
      *
-     * @param int      $perPage
-     * @param array    $columns
-     * @param string   $cursorName
-     * @param null|int $cursor
-     *
-     * @return \Illuminate\Contracts\Pagination\CursorPaginator
+     * @return CursorPaginator
      */
     public function cursorPaginate($perPage = 15, $columns = ['*'], $cursorName = 'cursor', $cursor = null)
     {
@@ -428,30 +409,22 @@ trait QueriesDatastore
     }
 
     /**
-     * Paginate the given query into a simple paginator.
-     *
-     * @param int      $perPage
-     * @param array    $columns
-     * @param string   $pageName
-     * @param null|int $page
-     *
-     * @return \Illuminate\Contracts\Pagination\Paginator
+     * @return LazyCollection
      */
-    public function simplePaginate($perPage = 15, $columns = ['*'], $pageName = 'page', $page = null)
+    public function cursor()
     {
-        $page = $page ?: Paginator::resolveCurrentPage($pageName);
-
-        $this->skip(($page - 1) * $perPage)->take($perPage + 1);
-
-        return $this->simplePaginator($this->get($columns), $perPage, $page, [
-            'path'     => Paginator::resolveCurrentPath(),
-            'pageName' => $pageName,
-        ]);
+        return $this->lazy();
     }
 
     /**
-     * Retrieve the "count" result of the query.
-     *
+     * @return bool
+     */
+    public function exists()
+    {
+        return $this->clone()->keysOnly()->take(1)->get('*')->count() > 0;
+    }
+
+    /**
      * @param string $columns
      *
      * @return int
@@ -462,45 +435,577 @@ trait QueriesDatastore
     }
 
     /**
-     * Determine if any rows exist for the current query.
+     * @param string $boolean
+     * @param mixed  $callback
      *
-     * @return bool
+     * @return $this
      */
-    public function exists()
+    public function whereNested($callback, $boolean = 'and')
     {
-        return $this->count() > 0;
+        if ('or' === strtolower($boolean)) {
+            throw new \LogicException('Datastore does not support nested OR WHERE clauses.');
+        }
+
+        $callback($this);
+
+        return $this;
     }
 
-    /**
-     * Execute a query for a single record by ID.
-     *
-     * @param mixed $id
-     *
-     * @return Key
-     */
-    public function getKey($id = false)
+    public function selectSub($query, $as)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function selectRaw($expression, array $bindings = [])
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function fromSub($query, $as)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function fromRaw($expression, $bindings = [])
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function join($table, $first, $operator = null, $second = null, $type = 'inner', $where = false)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function joinWhere($table, $first, $operator, $second, $type = 'inner')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function joinSub($query, $as, $first, $operator = null, $second = null, $type = 'inner', $where = false)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function leftJoin($table, $first, $operator = null, $second = null)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function leftJoinWhere($table, $first, $operator, $second)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function leftJoinSub($query, $as, $first, $operator = null, $second = null)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function rightJoin($table, $first, $operator = null, $second = null)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function rightJoinWhere($table, $first, $operator, $second)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function rightJoinSub($query, $as, $first, $operator = null, $second = null)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function crossJoin($table, $first = null, $operator = null, $second = null)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function crossJoinSub($query, $as)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereRaw($sql, $bindings = [], $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereRaw($sql, $bindings = [])
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereIn($column, $values, $boolean = 'and', $not = false)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereIn($column, $values)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereNotIn($column, $values, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereNotIn($column, $values)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereIntegerInRaw($column, $values, $boolean = 'and', $not = false)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereIntegerInRaw($column, $values)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereIntegerNotInRaw($column, $values, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereIntegerNotInRaw($column, $values)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereNull($columns, $boolean = 'and', $not = false)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereNull($column)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereNotNull($columns, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereBetween($column, iterable $values, $boolean = 'and', $not = false)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereBetweenColumns($column, array $values, $boolean = 'and', $not = false)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereBetween($column, iterable $values)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereBetweenColumns($column, array $values)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereNotBetween($column, iterable $values, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereNotBetweenColumns($column, array $values, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereNotBetween($column, iterable $values)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereNotBetweenColumns($column, array $values)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereNotNull($column)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereDate($column, $operator, $value = null, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereDate($column, $operator, $value = null)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereTime($column, $operator, $value = null, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereTime($column, $operator, $value = null)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereDay($column, $operator, $value = null, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereDay($column, $operator, $value = null)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereMonth($column, $operator, $value = null, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereMonth($column, $operator, $value = null)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereYear($column, $operator, $value = null, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereYear($column, $operator, $value = null)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function forNestedWhere()
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function addNestedWhereQuery($query, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereExists($callback, $boolean = 'and', $not = false)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereExists($callback, $not = false)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereNotExists($callback, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereNotExists($callback)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function addWhereExistsQuery(BaseBuilder $query, $boolean = 'and', $not = false)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereRowValues($columns, $operator, $values, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereRowValues($columns, $operator, $values)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereJsonContains($column, $value, $boolean = 'and', $not = false)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereJsonContains($column, $value)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereJsonDoesntContain($column, $value, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereJsonDoesntContain($column, $value)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereJsonLength($column, $operator, $value = null, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereJsonLength($column, $operator, $value = null)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function dynamicWhere($method, $parameters)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function whereFullText($columns, $value, array $options = [], $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orWhereFullText($columns, $value, array $options = [])
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function groupBy(...$groups)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function groupByRaw($sql, array $bindings = [])
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function having($column, $operator = null, $value = null, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orHaving($column, $operator = null, $value = null)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function havingNested($callback, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function addNestedHavingQuery($query, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function havingNull($columns, $boolean = 'and', $not = false)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orHavingNull($column)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function havingNotNull($columns, $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orHavingNotNull($column)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function havingBetween($column, iterable $values, $boolean = 'and', $not = false)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function havingRaw($sql, array $bindings = [], $boolean = 'and')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orHavingRaw($sql, array $bindings = [])
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function inRandomOrder($seed = '')
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function orderByRaw($sql, $bindings = [])
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function union($query, $all = false)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function unionAll($query)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function lock($value = true)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function lockForUpdate()
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function sharedLock()
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function toSql()
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function getCountForPagination($columns = ['*'])
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function existsOr($callback)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function doesntExistOr($callback)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function min($column)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function max($column)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function sum($column)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function avg($column)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function average($column)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function aggregate($function, $columns = ['*'])
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function numericAggregate($function, $columns = ['*'])
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function insertOrIgnore(array $values)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function insertUsing(array $columns, $query)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function update(array $values)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function updateFrom(array $values)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function updateOrInsert(array $attributes, array|callable $values = [])
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function upsert(array $values, $uniqueBy, $update = null)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function increment($column, $amount = 1, array $extra = [])
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function decrement($column, $amount = 1, array $extra = [])
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function truncate()
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    public function raw($value)
+    {
+        throw new \LogicException('Not Implemented');
+    }
+
+    protected function getKey($id = null, array $options = []): Key
     {
         if ($id instanceof Key) {
             return $id;
         }
 
-        $options = [
-            'namespaceId' => $this->namespaceId,
-        ];
+        $key = $this->getClient()->key($this->from, $id, $this->getClientOptions() + $options);
 
-        $identifier = (false !== $id && null !== $id && '' !== $id) ? $id : null;
-
-        $key = $this->getClient()->key(
-            $this->from,
-            $identifier,
-            $options
-        );
-
-        if (!empty($this->ancestor)) {
+        if ($this->ancestor instanceof Key) {
             $key->ancestorKey($this->ancestor);
         }
 
         return $key;
+    }
+
+    protected function getClientOptions(): array
+    {
+        return [
+            'namespaceId' => $this->namespaceId,
+        ];
+    }
+
+    protected function createSub($query)
+    {
+        throw new \LogicException('Not Implemented');
     }
 
     /**
