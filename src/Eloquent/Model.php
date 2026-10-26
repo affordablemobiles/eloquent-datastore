@@ -4,27 +4,36 @@ declare(strict_types=1);
 
 namespace AffordableMobiles\EloquentDatastore\Eloquent;
 
-use AffordableMobiles\EloquentDatastore\Eloquent\Builder as EloquentBuilder;
-use AffordableMobiles\EloquentDatastore\Eloquent\Collection as DatastoreEloquentCollection;
 use AffordableMobiles\EloquentDatastore\Query\Builder as QueryBuilder;
+use Carbon\CarbonInterval;
 use Google\Cloud\Datastore\Key;
+use Illuminate\Database\Eloquent\Builder as BaseBuilder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Eloquent\MassAssignmentException;
 use Illuminate\Database\Eloquent\MissingAttributeException;
 use Illuminate\Database\Eloquent\Model as BaseModel;
-use Illuminate\Database\Eloquent\Relations\Concerns\AsPivot;
-use Illuminate\Database\Eloquent\Relations\Pivot;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection as BaseCollection;
 
 abstract class Model extends BaseModel
 {
     use Concerns\HasRelationships;
     use Concerns\QueriesRelationships;
+    use Concerns\QueryCacheable;
 
     /**
      * @var null|string
      */
-    public const EXPIRE_AT = 'expires_at';
+    public const EXPIRE_AT = 'expire_at';
+
+    /**
+     * @var bool
+     */
+    public $incrementing = true;
+
+    /**
+     * @var string
+     */
+    public $cacheDriver = 'array';
 
     /**
      * @var bool
@@ -32,7 +41,12 @@ abstract class Model extends BaseModel
     public $isPartial = false;
 
     /**
-     * @var null|string
+     * @var bool
+     */
+    protected static $flushCacheOnUpdate = true;
+
+    /**
+     * @var string
      */
     protected $connection = 'datastore';
 
@@ -42,67 +56,48 @@ abstract class Model extends BaseModel
     protected $namespace;
 
     /**
-     * @var array<string>|bool
-     */
-    protected $guarded = [
-        '_key',
-        '_keys',
-        '__key__',
-        '__parent__',
-    ];
-
-    /**
-     * @var array<int, string>
-     */
-    protected $hidden = [
-        '_key',
-        '_keys',
-        '__key__',
-        '__parent__',
-    ];
-
-    /**
      * @var array<int, string>
      */
     protected $excludeFromIndexes = [];
 
     /**
-     * @var bool
+     * @var string
      */
-    protected $autoExpires = false;
+    protected $primaryKey = 'id';
 
     /**
-     * @var int
+     * @var string
      */
-    protected $expireTtl = 86400;
-
-    public function getNamespace(): ?string
-    {
-        return $this->namespace;
-    }
+    protected $keyType = 'int';
 
     /**
-     * @return $this
-     */
-    public function setNamespace(?string $namespace)
-    {
-        $this->namespace = $namespace;
-
-        return $this;
-    }
-
-    /**
-     * @param mixed $id
+     * @param array<string, mixed> $attributes
      *
-     * @return Key
+     * @throws \LogicException
      */
-    public function getKey($id = false)
+    public function __construct(array $attributes = [])
     {
-        $options = [];
-        if (null !== $this->getNamespace()) {
-            $options['namespaceId'] = $this->getNamespace();
+        $keyName = $this->getKeyName();
+
+        if (
+            'id' !== $keyName
+            && ($this->isFillable('id')
+             || $this->hasCast('id')
+             || $this->hasGetMutator('id')
+             || $this->hasSetMutator('id'))
+        ) {
+            throw new \LogicException(
+                'The Eloquent Datastore driver uses a hardcoded "id" field for primary key remapping. '
+                .'Your model ['.static::class.'] has a custom primary key "'.$keyName.'" '
+                .'and also defines "id" as a fillable, castable, or mutated attribute. This is an unsupported conflict.'
+            );
         }
 
+        parent::__construct($attributes);
+    }
+
+    public function getKey($id = false)
+    {
         if (false !== $id && null !== $id && '' !== $id) {
             if ($id instanceof Key) {
                 return $id;
@@ -111,25 +106,48 @@ abstract class Model extends BaseModel
             $key = $this->getConnection()->getClient()->key(
                 $this->getTable(),
                 $this->incrementing ? (int) $id : (string) $id,
-                $options
+                [
+                    'identifierType' => $this->incrementing ? Key::TYPE_ID : Key::TYPE_NAME,
+                    'namespaceId'    => $this->namespace,
+                ]
             );
-        } elseif (isset($this->attributes['__key__']) && $this->attributes['__key__'] instanceof Key) {
+
+            if (isset($this->attributes['__parent__'])) {
+                $key->ancestorKey($this->attributes['__parent__']);
+            }
+
+            return $key;
+        }
+
+        if (isset($this->attributes['__key__'])) {
             return $this->attributes['__key__'];
+        }
+
+        $key = null;
+        if ((!$this->exists) && $this->incrementing) {
+            $key = $this->getConnection()->getClient()->key(
+                $this->getTable(),
+                null,
+                [
+                    'identifierType' => Key::TYPE_ID,
+                    'namespaceId'    => $this->namespace,
+                ]
+            );
         } else {
-            $keyName = $this->getKeyName();
-            $idValue = $this->attributes[$keyName] ?? null;
+            $idValue = $this->attributes[$this->getKeyName()] ?? null;
             $hasId   = null !== $idValue && '' !== $idValue && false !== $idValue;
 
             $key = $this->getConnection()->getClient()->key(
                 $this->getTable(),
-                $this->incrementing
-                    ? ($hasId ? (int) $idValue : null)
-                    : ($hasId ? (string) $idValue : null),
-                $options
+                $this->incrementing ? ($hasId ? (int) $idValue : null) : ($hasId ? (string) $idValue : null),
+                [
+                    'identifierType' => $this->incrementing ? Key::TYPE_ID : Key::TYPE_NAME,
+                    'namespaceId'    => $this->namespace,
+                ]
             );
         }
 
-        if (isset($this->attributes['__parent__']) && $this->attributes['__parent__'] instanceof Key) {
+        if (isset($this->attributes['__parent__'])) {
             $key->ancestorKey($this->attributes['__parent__']);
         }
 
@@ -137,14 +155,11 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * @return null|int|string
+     * @return null|string
      */
-    public function getDatastoreKeyIdentifier()
+    public function getNamespace()
     {
-        $path = $this->getKey()->path();
-        $end  = end($path);
-
-        return $end['name'] ?? $end['id'] ?? null;
+        return $this->namespace;
     }
 
     public function getAttributes(): array
@@ -158,26 +173,21 @@ abstract class Model extends BaseModel
         );
     }
 
-    /**
-     * @return null|bool
-     *
-     * @throws \LogicException
-     */
-    public function delete()
+    public function delete(): bool
     {
         if (null === $this->getKeyName()) {
             throw new \LogicException('No primary key defined on model.');
         }
 
         if (!$this->exists) {
-            return;
+            return false;
         }
 
         if (false === $this->fireModelEvent('deleting')) {
             return false;
         }
 
-        $this->performDeleteOnModel();
+        $this->newModelQuery()->getQuery()->delete($this->getKey());
 
         $this->exists = false;
 
@@ -188,8 +198,10 @@ abstract class Model extends BaseModel
 
     /**
      * @param array|\Illuminate\Support\Collection|int|string $ids
+     *
+     * @return int
      */
-    public static function destroy($ids): int
+    public static function destroy($ids)
     {
         if ($ids instanceof EloquentCollection) {
             $ids = $ids->modelKeys();
@@ -205,9 +217,8 @@ abstract class Model extends BaseModel
             return 0;
         }
 
-        $instance = new static();
-        $count    = 0;
-        $models   = $instance->newQuery()->findMany($ids);
+        $count  = 0;
+        $models = (new static())->newQuery()->findMany($ids);
 
         foreach ($models as $model) {
             if ($model->delete()) {
@@ -227,51 +238,78 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * @param QueryBuilder $query
-     *
-     * @return EloquentBuilder|static
+     * @param null|mixed $value
      */
-    public function newEloquentBuilder($query)
+    public function getKeyAttribute($value = null)
     {
-        return new EloquentBuilder($query);
-    }
-
-    public function newCollection(array $models = []): DatastoreEloquentCollection
-    {
-        return new DatastoreEloquentCollection($models);
+        return $this->getDatastoreKeyIdentifier($value);
     }
 
     /**
-     * @return array|bool
-     *
-     * @throws \LogicException
+     * @return bool
      */
-    public function prepareBulkUpsert()
+    public function save(array $options = [])
     {
-        $this->guardAgainstPrimaryKeyModification();
-        $this->guardAgainstPartialUpdate();
+        if ($this->isPartial) {
+            throw new \LogicException(
+                'Cannot save a partial model. This entity was retrieved with a projection (select/keysOnly) '
+                .'and saving it would overwrite the full entity with partial data, causing data loss. '
+                .'Please retrieve the full entity using find() or get() without select() constraints before saving.'
+            );
+        }
 
         $this->mergeAttributesFromCachedCasts();
+
+        $query = $this->newModelQuery();
 
         if (false === $this->fireModelEvent('saving')) {
             return false;
         }
 
         if ($this->exists) {
-            if (false === $this->isDirty()) {
-                return [];
-            }
+            $saved = $this->isDirty()
+                        ? $this->performUpsert($query) : true;
+        } else {
+            $saved = $this->performInsert($query);
 
-            if (false === $this->fireModelEvent('updating')) {
-                return false;
+            if (!$this->getConnectionName()
+                && $connection = $query->getConnection()) {
+                $this->setConnection($connection->getName());
             }
+        }
 
+        if ($saved) {
+            $this->finishSave($options);
+        }
+
+        return $saved;
+    }
+
+    public function newEloquentBuilder($query)
+    {
+        return new Builder($query);
+    }
+
+    public function newCollection(array $models = [])
+    {
+        return new Collection($models);
+    }
+
+    public function prepareBulkUpsert()
+    {
+        if (!$this->exists) {
+            return $this->prepareBulkInsert();
+        }
+
+        if (false === $this->fireModelEvent('updating')) {
+            return false;
+        }
+
+        $dirty = $this->getDirty();
+
+        if (\count($dirty) > 0) {
             if ($this->usesTimestamps()) {
                 $this->updateTimestamps();
-            }
-
-            if ($this->usesAutoExpire()) {
-                $this->updateAutoExpire();
             }
 
             return [
@@ -280,14 +318,9 @@ abstract class Model extends BaseModel
             ];
         }
 
-        return $this->prepareBulkInsert();
+        return [];
     }
 
-    /**
-     * @return array|bool
-     *
-     * @throws MissingAttributeException
-     */
     public function prepareBulkInsert()
     {
         if (false === $this->fireModelEvent('creating')) {
@@ -298,17 +331,18 @@ abstract class Model extends BaseModel
             $this->updateTimestamps();
         }
 
-        if ($this->usesAutoExpire()) {
-            $this->updateAutoExpire();
-        }
-
         $attributes = $this->getAttributesForInsert();
 
-        if (!$this->getIncrementing()) {
-            $keyName = $this->getKeyName();
-            if (!isset($this->attributes[$keyName]) || '' === $this->attributes[$keyName]) {
-                throw new MissingAttributeException($this, $keyName);
-            }
+        if ($this->getIncrementing()) {
+            return [
+                'key'        => $this->getKey(),
+                'attributes' => $attributes,
+            ];
+        }
+
+        $keyName = $this->getKeyName();
+        if (empty($attributes) && (!isset($this->attributes[$keyName]) || '' === $this->attributes[$keyName])) {
+            return [];
         }
 
         return [
@@ -317,32 +351,62 @@ abstract class Model extends BaseModel
         ];
     }
 
-    public function finishBulkUpsert(Key $key): bool
+    public function finishBulkUpsert(?Key $key = null)
     {
-        if ($this->exists) {
-            $this->syncChanges();
-            $this->fireModelEvent('updated', false);
-        } else {
-            $this->finishBulkInsert($key);
+        if (!$this->exists) {
+            return $this->finishBulkInsert($key);
         }
 
-        $this->finishSave([]);
+        $dirty = $this->getDirty();
+
+        if (\count($dirty) > 0) {
+            $this->syncChanges();
+
+            $this->fireModelEvent('updated', false);
+        }
 
         return true;
     }
 
-    public function finishBulkInsert(Key $key): void
+    /**
+     * @param string $key
+     * @param mixed  $value
+     *
+     * @return mixed
+     *
+     * @throws \LogicException
+     */
+    public function setAttribute($key, $value)
     {
-        if ($this->getIncrementing()) {
-            $this->setIdFromKey($key);
-        } else {
-            $this->setAttribute('__key__', $key);
+        $immutableKeys = [
+            $this->getKeyName(),
+            '__key__',
+            '__parent__',
+        ];
+
+        if ($this->exists && \in_array($key, $immutableKeys, true)) {
+            throw new \LogicException(
+                "Attempted to modify immutable key attribute '{$key}' on an existing model. Datastore keys cannot be changed."
+            );
         }
 
-        $this->exists             = true;
+        return parent::setAttribute($key, $value);
+    }
+
+    public function finishBulkInsert(?Key $key = null)
+    {
+        if ($key instanceof Key) {
+            $this->attributes['__key__']           = $key;
+            $this->attributes[$this->getKeyName()] = $this->getDatastoreKeyIdentifier();
+        }
+
+        $this->exists = true;
+
         $this->wasRecentlyCreated = true;
 
         $this->fireModelEvent('created', false);
+
+        return true;
     }
 
     public function getQueryOptions(): array
@@ -356,86 +420,123 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * @return bool
+     * @param array|string $with
+     * @param array|string $without
      *
-     * @throws \LogicException
+     * @return ?static
      */
-    public function save(array $options = [])
+    public function fresh($with = [], $without = [])
     {
-        $this->guardAgainstPrimaryKeyModification();
-        $this->guardAgainstPartialUpdate();
+        if (!$this->exists) {
+            return null;
+        }
 
-        $this->mergeAttributesFromCachedCasts();
+        if (!empty($with) || !empty($without)) {
+            throw new \LogicException('$with or $without attribute unsupported');
+        }
 
         $query = $this->newModelQuery();
 
-        if (false === $this->fireModelEvent('saving')) {
-            return false;
-        }
+        $query->flushQueryCacheWithTag(
+            $this->getCacheTagForFind()
+        );
 
-        if ($this->exists) {
-            $saved = $this->isDirty() ? $this->performUpsert($query) : true;
-        } else {
-            $saved = $this->performInsert($query);
-
-            if (!$this->getConnectionName() && $connection = $query->getConnection()) {
-                $this->setConnection($connection->getName());
-            }
-        }
-
-        if ($saved) {
-            $this->finishSave($options);
-        }
-
-        return $saved;
+        return $query->find(
+            $this->getKey()
+        );
     }
 
     /**
+     * @param array<string, mixed> $attributes
+     *
+     * @return $this
+     *
+     * @throws MassAssignmentException
+     */
+    public function fill(array $attributes)
+    {
+        $keyName = $this->getKeyName();
+
+        if (isset($attributes[$keyName])) {
+            $this->setAttribute($keyName, $attributes[$keyName]);
+
+            unset($attributes[$keyName]);
+        }
+
+        return parent::fill($attributes);
+    }
+
+    /**
+     * @param mixed $with
+     * @param mixed $without
+     *
      * @return $this
      */
-    public function refresh()
+    public function refresh($with = [], $without = [])
     {
         if (!$this->exists) {
-            return $this;
+            return null;
         }
 
-        $query = $this->newModelQuery();
-        if (\method_exists($query->toBase(), 'dontCache')) {
-            $query->dontCache();
+        if (!empty($with) || !empty($without)) {
+            throw new \LogicException('$with or $without attribute unsupported');
         }
 
-        $rawAttributes = $query->toBase()->lookup($this->getKey());
+        $query = $this->newBaseQueryBuilder();
+
+        $query->flushQueryCacheWithTag(
+            $this->getCacheTagForFind()
+        );
+
+        $rawAttributes = $query->find(
+            $this->getKey()
+        );
 
         if (null !== $rawAttributes) {
             $this->setRawAttributes($rawAttributes);
             $this->isPartial = false;
         }
 
-        $this->load(collect($this->relations)->reject(static fn ($relation) => $relation instanceof Pivot
-                    || (\is_object($relation) && \in_array(AsPivot::class, class_uses_recursive($relation), true)))->keys()->all());
-
         $this->syncOriginal();
 
         return $this;
     }
 
-    public function usesAutoExpire(): bool
+    /**
+     * @param bool $sync
+     *
+     * @return $this
+     */
+    public function setRawAttributes(array $attributes, $sync = false)
     {
-        return $this->autoExpires;
+        $keyName = $this->getKeyName();
+
+        if (isset($attributes['id']) && 'id' !== $keyName) {
+            $attributes[$keyName] = $attributes['id'];
+            unset($attributes['id']);
+        }
+
+        return parent::setRawAttributes($attributes, $sync);
     }
 
     /**
      * @return $this
      */
-    public function updateAutoExpire()
+    public function updateTimestamps()
     {
-        $expireAtColumn = $this->getExpireAtColumn();
+        $expireAfter = $this->getExpireAfterInterval();
 
-        if (null !== $expireAtColumn && !$this->isDirty($expireAtColumn)) {
-            $this->setExpireAt(Carbon::now()->addSeconds($this->expireTtl));
+        if (null !== $expireAfter && $expireAfter instanceof CarbonInterval) {
+            $time = $this->freshTimestamp()->add($expireAfter);
+
+            $expireAtColumn = $this->getExpireAtColumn();
+
+            if (null !== $expireAtColumn && !$this->isDirty($expireAtColumn)) {
+                $this->setExpireAt($time);
+            }
         }
 
-        return $this;
+        return parent::updateTimestamps();
     }
 
     /**
@@ -450,36 +551,65 @@ abstract class Model extends BaseModel
         return $this;
     }
 
-    public function getExpireAtColumn(): ?string
+    /**
+     * @return null|CarbonInterval
+     */
+    public function getExpireAfterInterval()
+    {
+        return null;
+    }
+
+    /**
+     * @return null|string
+     */
+    public function getExpireAtColumn()
     {
         return static::EXPIRE_AT;
     }
 
     /**
-     * @param EloquentBuilder $query
+     * @param string $key
+     * @param mixed  $value
      *
-     * @return EloquentBuilder
+     * @return mixed
      */
-    protected function setKeysForSaveQuery($query)
+    protected function transformModelValue($key, $value)
     {
-        $query->where('__key__', '=', $this->getKeyForSaveQuery());
+        if ($key === $this->getKeyName()) {
+            return $this->getDatastoreKeyIdentifier($value);
+        }
 
-        return $query;
+        return parent::transformModelValue($key, $value);
     }
 
-    protected function performDeleteOnModel(): void
+    /**
+     * @param null|mixed $value
+     *
+     * @return mixed
+     */
+    protected function getDatastoreKeyIdentifier($value = null)
     {
-        $this->setKeysForSaveQuery($this->newModelQuery())->toBase()->delete($this->getKey());
+        if (null !== $value) {
+            return $value;
+        }
 
-        $this->exists = false;
+        /** @var ?Key $key */
+        $key = $this->attributes['__key__'] ?? null;
+
+        if ($key instanceof Key) {
+            $path = $key->path();
+            $end  = end($path);
+
+            return $end['name'] ?? $end['id'] ?? null;
+        }
+
+        return null;
     }
 
     /**
      * @return bool
-     *
-     * @throws MissingAttributeException
      */
-    protected function performInsert(EloquentBuilder $query)
+    protected function performInsert(BaseBuilder $query)
     {
         if (false === $this->fireModelEvent('creating')) {
             return false;
@@ -487,10 +617,6 @@ abstract class Model extends BaseModel
 
         if ($this->usesTimestamps()) {
             $this->updateTimestamps();
-        }
-
-        if ($this->usesAutoExpire()) {
-            $this->updateAutoExpire();
         }
 
         $attributes = $this->getAttributesForInsert();
@@ -523,10 +649,11 @@ abstract class Model extends BaseModel
                 $this->getQueryOptions()
             );
 
-            $this->setAttribute('__key__', $key);
+            $this->attributes['__key__'] = $key;
         }
 
-        $this->exists             = true;
+        $this->exists = true;
+
         $this->wasRecentlyCreated = true;
 
         $this->fireModelEvent('created', false);
@@ -534,99 +661,64 @@ abstract class Model extends BaseModel
         return true;
     }
 
-    protected function performUpsert(EloquentBuilder $query): bool
+    /**
+     * @param array $attributes
+     */
+    protected function insertAndSetId(BaseBuilder $query, $attributes): void
+    {
+        $keyName = $this->getKeyName();
+
+        $key = $query->insertGetId($attributes, $keyName, $this->getQueryOptions());
+
+        $this->attributes['__key__'] = $key;
+        $this->attributes[$keyName]  = $this->getDatastoreKeyIdentifier();
+    }
+
+    /**
+     * @param BaseBuilder $query
+     *
+     * @return bool
+     */
+    protected function performUpsert(Builder $query)
     {
         if (false === $this->fireModelEvent('updating')) {
             return false;
         }
 
-        if ($this->usesTimestamps()) {
-            $this->updateTimestamps();
+        $dirty = $this->getDirty();
+
+        if (\count($dirty) > 0) {
+            if ($this->usesTimestamps()) {
+                $this->updateTimestamps();
+            }
+
+            $query->_upsert($this->getAttributes(), $this->getKey(), $this->getQueryOptions());
+
+            $this->syncChanges();
+
+            $this->fireModelEvent('updated', false);
         }
-
-        if ($this->usesAutoExpire()) {
-            $this->updateAutoExpire();
-        }
-
-        $query->_upsert(
-            $this->getAttributes(),
-            $this->getKey(),
-            $this->getQueryOptions(),
-        );
-
-        $this->syncChanges();
-
-        $this->fireModelEvent('updated', false);
 
         return true;
     }
 
     /**
-     * @param array $attributes
+     * @param BaseBuilder $query
+     *
+     * @return BaseBuilder
      */
-    protected function insertAndSetId(EloquentBuilder $query, $attributes): void
+    protected function setKeysForSelectQuery($query)
     {
-        $key = $query->insertGetId($attributes, $this->getKeyName(), $this->getQueryOptions());
+        $query->where('__key__', '=', $this->getKeyForSelectQuery());
 
-        $this->setIdFromKey($key);
-    }
-
-    protected function setIdFromKey(Key $key): void
-    {
-        $path = $key->path();
-        $end  = end($path);
-        $id   = $end['name'] ?? $end['id'];
-
-        $this->setAttribute($this->getKeyName(), $this->incrementing ? (int) $id : (string) $id);
-        $this->setAttribute('__key__', $key);
-    }
-
-    protected function getCasts(): array
-    {
-        $casts = parent::getCasts();
-
-        if ($this->usesAutoExpire() && null !== $this->getExpireAtColumn()) {
-            $casts[$this->getExpireAtColumn()] = 'datetime';
-        }
-
-        return $casts;
+        return $query;
     }
 
     /**
-     * @throws \LogicException
+     * @return mixed
      */
-    protected function guardAgainstPrimaryKeyModification(): void
+    protected function getKeyForSelectQuery()
     {
-        $keyName = $this->getKeyName();
-        if ($this->exists && isset($this->original[$keyName]) && $this->attributes[$keyName] !== $this->original[$keyName]) {
-            throw new \LogicException('Updating the primary key (id) is not supported in Datastore.');
-        }
-    }
-
-    /**
-     * @throws \LogicException
-     */
-    protected function guardAgainstPartialUpdate(): void
-    {
-        if ($this->isPartial) {
-            throw new \LogicException('Cannot save a model that was loaded with a partial set of attributes (projection).');
-        }
-    }
-
-    protected function newBaseQueryBuilder(): QueryBuilder
-    {
-        $connection = $this->getConnection();
-
-        $builder = new QueryBuilder(
-            $connection,
-            $connection->getQueryGrammar(),
-            $connection->getPostProcessor()
-        );
-
-        if (null !== $this->getNamespace()) {
-            $builder->namespace($this->getNamespace());
-        }
-
-        return $builder;
+        return $this->original['__key__'] ?? $this->getKey();
     }
 }

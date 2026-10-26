@@ -13,8 +13,7 @@ use Google\Cloud\Datastore\Key;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Contains tests that specifically target and reproduce subtle bugs
- * found within the driver's core logic.
+ * Tests for specific bugs we have fixed in the driver.
  *
  * @internal
  *
@@ -22,35 +21,37 @@ use Illuminate\Support\Facades\DB;
  */
 final class DriverBugsTest extends TestCase
 {
-    public function testWhereKeyWithCollectionOrArrayPerformsWhereIn(): void
+    protected array $kindsToClear = [
+        'orders',
+        'baskets',
+        'uuid_users',
+    ];
+
+    public function testDatastoreConnectionMagicCallReturnsValue(): void
     {
-        $query    = DB::connection('datastore')->table('users');
-        $eloquent = new \AffordableMobiles\EloquentDatastore\Eloquent\Builder($query);
-        $eloquent->setModel(new \AffordableMobiles\EloquentDatastore\Tests\TestModels\User());
+        // This tests the __call() method on DatastoreConnection.
+        // It should proxy the call to the Google Client and return the value, not void.
+        $key = DB::connection('datastore')->key('users', '123');
 
-        $keys = [
-            new Key('test-project', [['kind' => 'users', 'id' => 1]]),
-            new Key('test-project', [['kind' => 'users', 'id' => 2]]),
-        ];
-
-        $eloquent->whereKey($keys);
-
-        $wheres = $eloquent->getQuery()->wheres;
-        self::assertCount(1, $wheres);
-        self::assertSame('In', $wheres[0]['type'], 'whereKey with an array should produce a "whereIn" clause.');
-        self::assertSame('__key__', $wheres[0]['column']);
-        self::assertSame($keys, $wheres[0]['values']);
+        self::assertInstanceOf(Key::class, $key);
     }
 
     public function testCursorFromEncodedHandlesInvalidString(): void
     {
-        $invalidCursor = Cursor::fromEncoded('this-is-not-base64');
-        self::assertNull($invalidCursor);
+        // This tests the safety check we added to Cursor::fromEncoded()
 
-        $nonJsonCursor = Cursor::fromEncoded(base64_encode('this-is-not-json'));
-        self::assertNull($nonJsonCursor);
+        // A malformed/invalid base64 string
+        $invalidCursor = 'not-a-real-cursor-string';
+        $result        = Cursor::fromEncoded($invalidCursor);
+        self::assertNull($result);
 
-        $missingKeyCursor = Cursor::fromEncoded(base64_encode(json_encode(['foo' => 'bar'])));
+        // A valid base64 string, but invalid JSON
+        $invalidJsonCursor = base64_encode('{invalid-json:}');
+        $result            = Cursor::fromEncoded($invalidJsonCursor);
+        self::assertNull($result);
+
+        // Valid JSON, but missing the required _pointsToNextItems key
+        $missingKeyCursor = base64_encode(json_encode(['foo' => 'bar']));
         $result           = Cursor::fromEncoded($missingKeyCursor);
         self::assertNull($result);
     }
@@ -146,7 +147,7 @@ final class DriverBugsTest extends TestCase
 
     public function testFalsyZeroStringKeyAndKeyOnlyNonIncrementingInsert(): void
     {
-        $user = new UuidUser();
+        $user       = new UuidUser();
         $user->uuid = '0';
         $user->save();
 
