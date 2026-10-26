@@ -5,6 +5,7 @@ set -e
 
 # Initialize PID variable
 EMULATOR_PID=""
+EMULATOR_LOG="/tmp/datastore-emulator.log"
 
 # Define a cleanup function that will be called on script exit
 cleanup() {
@@ -28,20 +29,21 @@ gcloud beta emulators datastore start \
   --project=test-project \
   --host-port=localhost:8081 \
   --use-firestore-in-datastore-mode \
-  --no-store-on-disk 2> /dev/null &
+  --no-store-on-disk > "$EMULATOR_LOG" 2>&1 &
 
 # Store the Process ID (PID) of the emulator
 EMULATOR_PID=$!
 
-echo "Emulator started with PID $EMULATOR_PID. Waiting up to 10s for it to boot..."
+echo "Emulator started with PID $EMULATOR_PID. Waiting up to 15s for it to boot..."
 
 ATTEMPTS=0
-MAX_ATTEMPTS=20 # 20 * 0.5s = 10 seconds
+MAX_ATTEMPTS=30 # 30 * 0.5s = 15 seconds
 
 # Wait for the emulator to be ready by polling its endpoint
 until $(curl --output /dev/null --silent --head http://localhost:8081); do
     if [ ${ATTEMPTS} -eq ${MAX_ATTEMPTS} ]; then
-        echo "Emulator failed to start after 10 seconds."
+        echo "Emulator failed to start after 15 seconds. Emulator log output:"
+        cat "$EMULATOR_LOG" || true
         exit 1 # This will trigger the 'trap cleanup' and exit
     fi
     ATTEMPTS=$((ATTEMPTS+1))
