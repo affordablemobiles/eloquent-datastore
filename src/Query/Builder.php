@@ -4,42 +4,46 @@ declare(strict_types=1);
 
 namespace AffordableMobiles\EloquentDatastore\Query;
 
+use AffordableMobiles\EloquentDatastore\Concerns\BuildsQueries;
+use Google\Cloud\Datastore\DatastoreClient;
 use Google\Cloud\Datastore\Key;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Query\Builder as BaseBuilder;
-use Illuminate\Database\Query\Grammars\Grammar as BaseGrammar;
-use Illuminate\Database\Query\Processors\Processor as BaseProcessor;
+use Rennokki\QueryCache\Contracts\QueryCacheModuleInterface;
 
-class Builder extends BaseBuilder
+class Builder extends BaseBuilder implements QueryCacheModuleInterface
 {
+    use BuildsQueries;
     use Concerns\QueriesDatastore;
     use Concerns\QueryCacheModule;
 
-    public $readTime;
-    public $keysOnly = false;
-    public $ancestor;
-    public $namespaceId;
-    public $startCursor;
-    public $endCursor;
+    public $startCursor = false;
+    public $endCursor   = false;
 
+    /**
+     * All the available clause operators.
+     *
+     * @var string[]
+     */
     public $operators = [
         '=', '<', '>', '<=', '>=',
         'EQUAL', 'LESS_THAN', 'GREATER_THAN', 'LESS_THAN_OR_EQUAL', 'GREATER_THAN_OR_EQUAL',
     ];
+    protected $keysOnly = false;
+    protected $ancestor = false;
+    protected $namespaceId;
 
-    /**
-     * Create a new query builder instance.
-     */
-    public function __construct(
-        ConnectionInterface $connection,
-        ?BaseGrammar $grammar = null,
-        ?BaseProcessor $processor = null
-    ) {
+    public function __construct(ConnectionInterface $connection, ?Grammar $grammar = null, ?Processor $processor = null)
+    {
         $this->connection = $connection;
-        $this->grammar    = $grammar ?: $connection->getQueryGrammar();
-        $this->processor  = $processor ?: $connection->getPostProcessor();
+        // $this->expression = new Expression();
+        $this->grammar   = $grammar ?: $connection->getQueryGrammar();
+        $this->processor = $processor ?: $connection->getPostProcessor();
     }
 
+    /**
+     * @return DatastoreClient
+     */
     public function getClient()
     {
         return $this->connection->getClient();
@@ -48,10 +52,8 @@ class Builder extends BaseBuilder
     /**
      * Add an "order by" clause to the query.
      *
-     * @param \Closure|\Illuminate\Database\Eloquent\Builder|BaseBuilder|\Illuminate\Database\Query\Expression|string $column
-     * @param string                                                                                                  $direction
-     *
-     * @throws \InvalidArgumentException
+     * @param string $direction
+     * @param mixed  $column
      */
     public function orderBy($column, $direction = 'asc'): self
     {
@@ -69,19 +71,10 @@ class Builder extends BaseBuilder
         return $this;
     }
 
-    public function readTime($readTime): self
-    {
-        $this->readTime = $readTime;
-
-        return $this;
-    }
-
+    /**
+     * set keys only.
+     */
     public function keys(): self
-    {
-        return $this->keysOnly();
-    }
-
-    public function keysOnly(): self
     {
         $this->keysOnly = true;
 
@@ -93,6 +86,17 @@ class Builder extends BaseBuilder
         return $this->keysOnly;
     }
 
+    /**
+     * set ancestor key.
+     */
+    public function getAncestor(): ?Key
+    {
+        return $this->ancestor ?: null;
+    }
+
+    /**
+     * set ancestor key.
+     */
     public function hasAncestor(Key $key): self
     {
         $this->ancestor = $key;
@@ -100,17 +104,46 @@ class Builder extends BaseBuilder
         return $this;
     }
 
-    public function getAncestor(): ?Key
+    /**
+     * Add a basic where clause to the query.
+     *
+     * Overridden to handle '__key__' columns automatically,
+     * applying ancestors.
+     *
+     * @param array|\Closure|string $column
+     * @param mixed                 $operator
+     * @param mixed                 $value
+     * @param string                $boolean
+     *
+     * @return $this
+     */
+    public function where($column, $operator = null, $value = null, $boolean = 'and')
     {
-        return $this->ancestor;
+        if (\is_string($column) && 'id' === $column) {
+            $column = '__key__';
+        }
+
+        if (\is_string($column) && '__key__' === $column) {
+            [$value, $operator] = $this->prepareValueAndOperator(
+                $value,
+                $operator,
+                2 === \func_num_args()
+            );
+
+            if ($value instanceof Key && $this->ancestor instanceof Key) {
+                $value->ancestorKey($this->ancestor);
+            }
+        }
+
+        return parent::where($column, $operator, $value, $boolean);
     }
 
-    public function namespace(string $namespaceId): self
-    {
-        return $this->namespaceId($namespaceId);
-    }
-
-    public function namespaceId(string $namespaceId): self
+    /**
+     * set the namespace.
+     *
+     * @param mixed $namespaceId
+     */
+    public function namespace($namespaceId): self
     {
         $this->namespaceId = $namespaceId;
 
@@ -118,69 +151,10 @@ class Builder extends BaseBuilder
     }
 
     /**
-     * Add a basic where clause to the query.
+     * Set the start cursor for the query.
      *
-     * @param array|\Closure|\Illuminate\Contracts\Database\Query\Expression|string $column
-     * @param mixed                                                                 $operator
-     * @param mixed                                                                 $value
-     * @param string                                                                $boolean
-     *
-     * @return $this
+     * @param mixed $cursor
      */
-    public function where($column, $operator = null, $value = null, $boolean = 'and')
-    {
-        // Only intercept if the column is explicitly the string 'id'.
-        // Everything else (arrays, closures, other columns) goes to parent.
-        if (\is_string($column) && 'id' === $column) {
-            [$value, $operator] = $this->prepareValueAndOperator(
-                $value,
-                $operator,
-                2 === \func_num_args()
-            );
-
-            $key = $this->getKey($value);
-
-            return parent::where('__key__', $operator, $key, $boolean);
-        }
-
-        return parent::where(...\func_get_args());
-    }
-
-    /**
-     * Add a nested where statement to the query.
-     *
-     * @param string $boolean
-     *
-     * @return $this
-     */
-    public function whereNested(\Closure $callback, $boolean = 'and')
-    {
-        if ('or' === strtolower($boolean)) {
-            throw new \LogicException('Datastore does not support nested OR WHERE clauses.');
-        }
-
-        $callback($query = $this->forNestedWhere());
-
-        return $this->addNestedWhereQuery($query, $boolean);
-    }
-
-    /**
-     * Merge an array of where clauses and bindings.
-     *
-     * @param array $wheres
-     * @param array $bindings
-     *
-     * @return $this
-     */
-    public function addNestedWhereQuery($query, $boolean = 'and')
-    {
-        if (isset($query->wheres)) {
-            $this->mergeWheres($query->wheres, $query->getBindings());
-        }
-
-        return $this;
-    }
-
     public function start($cursor): self
     {
         $this->startCursor = $cursor;
@@ -188,6 +162,36 @@ class Builder extends BaseBuilder
         return $this;
     }
 
+    /**
+     * Return the end cursor from the last query.
+     */
+    public function lastCursor()
+    {
+        return $this->endCursor;
+    }
+
+    /**
+     * Enhanced pagination is not possible as count query is not possible in datastore.
+     *
+     * @param mixed      $perPage
+     * @param mixed      $columns
+     * @param mixed      $pageName
+     * @param null|mixed $page
+     * @param null|mixed $total
+     */
+    public function paginate($perPage = 15, $columns = ['*'], $pageName = 'page', $page = null, $total = null)
+    {
+        return $this->simplePaginate($perPage, $columns, $pageName, $page);
+    }
+
+    /**
+     * Cursor Paginate.
+     *
+     * @param mixed      $perPage
+     * @param mixed      $columns
+     * @param mixed      $cursorName
+     * @param null|mixed $cursor
+     */
     public function cursorPaginate($perPage = 15, $columns = ['*'], $cursorName = 'cursor', $cursor = null)
     {
         return $this->paginateUsingCursor($perPage, $columns, $cursorName, $cursor);

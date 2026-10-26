@@ -4,145 +4,74 @@ declare(strict_types=1);
 
 namespace AffordableMobiles\EloquentDatastore\Client;
 
-use Google\Cloud\Core\ArrayTrait;
-use Google\Cloud\Datastore\Connection\ConnectionInterface;
 use Google\Cloud\Datastore\DatastoreClient as BaseDatastoreClient;
 use Google\Cloud\Datastore\Entity;
 use Google\Cloud\Datastore\EntityInterface;
-use Google\Cloud\Datastore\EntityMapper;
 use Google\Cloud\Datastore\Key;
-use Google\Cloud\Datastore\Operation;
-use Google\Cloud\Datastore\PropertyMask;
-use Google\Cloud\Datastore\Query\QueryInterface;
-use Google\Cloud\Datastore\ReadOnlyTransaction;
-use Google\Cloud\Datastore\Transaction;
+use Illuminate\Support\Facades\Log;
 
-/**
- * Custom DatastoreClient to extend functionality and provide missing features
- * such as PropertyMask support.
- */
 class DatastoreClient extends BaseDatastoreClient
 {
-    use ArrayTrait;
-
-    /**
-     * Create a Datastore client.
-     *
-     * @param array $config [optional] {
-     *                      Configuration options.
-     *
-     * @see BaseDatastoreClient::__construct() for full configuration options.
-     *                                         }
-     */
-    public function __construct(array $config = [])
-    {
-        parent::__construct($config);
-
-        $namespaceId = $config['namespaceId'] ?? null;
-        $databaseId  = $config['databaseId']  ?? '';
-
-        $entityMapper = new EntityMapper(
-            $this->projectId,
-            true === ($config['returnInt64AsObject'] ?? false),
-            $databaseId
-        );
-
-        // Create an anonymous class that extends Operation in-place to add PropertyMask support.
-        // This avoids the need for a separate CustomOperation.php file.
-        $this->operation = new class($this->connection, $this->projectId, $namespaceId, $entityMapper, $databaseId) extends Operation {
-            private ConnectionInterface $internalConnection;
-            private string $internalProjectId;
-            private string $internalDatabaseId;
-
-            public function __construct(
-                ConnectionInterface $connection,
-                $projectId,
-                $namespaceId,
-                EntityMapper $entityMapper,
-                $databaseId = ''
-            ) {
-                parent::__construct($connection, $projectId, $namespaceId, $entityMapper, $databaseId);
-                $this->internalConnection = $connection;
-                $this->internalProjectId  = $projectId;
-                $this->internalDatabaseId = $databaseId;
-            }
-
-            /**
-             * Lookup records by key, with added support for PropertyMask.
-             *
-             * @see Operation::lookup()
-             */
-            public function lookup(array $keys, array $options = [])
-            {
-                if (isset($options['propertyMask']) && $options['propertyMask'] instanceof PropertyMask) {
-                    $options['propertyMask'] = $options['propertyMask']->toArray();
-                }
-
-                return parent::lookup($keys, $options);
-            }
-
-            /**
-             * Run a query and return entities, with added support for PropertyMask.
-             *
-             * @see Operation::runQuery()
-             */
-            public function runQuery(QueryInterface $query, array $options = [])
-            {
-                if (isset($options['propertyMask']) && $options['propertyMask'] instanceof PropertyMask) {
-                    $options['propertyMask'] = $options['propertyMask']->toArray();
-                }
-
-                return parent::runQuery($query, $options);
-            }
-
-            /**
-             * Commit a list of mutations.
-             */
-            public function commit(array $mutations, array $options = [])
-            {
-                return $this->internalConnection->commit($options + [
-                    'projectId'     => $this->internalProjectId,
-                    'databaseId'    => $this->internalDatabaseId,
-                    'mode'          => 'NON_TRANSACTIONAL',
-                    'mutations'     => $mutations,
-                    'transaction'   => $options['transaction'] ?? null,
-                    'singleUse'     => null,
-                ]);
-            }
-        };
-    }
-
     /**
      * Insert an entity.
      *
-     * Overrides the base insert method to handle key allocation manually,
-     * returning the new Key object instead of a mutation result string.
+     * An entity with incomplete keys will be allocated an ID prior to insertion.
      *
-     * @param array $options [optional] Configuration options
+     * Insert by this method is non-transactional. If you need transaction
+     * support, use {@see Google\Cloud\Datastore\Transaction::insert()}.
      *
-     * @return null|Key the key of the inserted entity
+     * Example:
+     * ```
+     * $key = $datastore->key('Person', 'Bob');
+     * $entity = $datastore->entity($key, ['firstName' => 'Bob']);
+     *
+     * $datastore->insert($entity);
+     * ```
+     *
+     * @see https://cloud.google.com/datastore/docs/reference/rest/v1/projects/commit Commit API documentation
+     *
+     * @param EntityInterface $entity  the entity to be inserted
+     * @param array           $options [optional] Configuration options
+     *
+     * @return Key
+     *
+     * @throws \DomainException if a conflict occurs, fail
      */
     public function insert(EntityInterface $entity, array $options = [])
     {
-        $keys = $this->insertBatch([$entity], $options);
-
-        return $keys[0] ?? null;
+        return $this->insertBatch([$entity], $options)[0];
     }
 
     /**
      * Insert multiple entities.
      *
-     * Overrides the base insertBatch method to return an array of newly
-     * allocated Key objects.
+     * Any entity with incomplete keys will be allocated an ID prior to insertion.
      *
-     * @param EntityInterface[] $entities the entities to insert
+     * Insert by this method is non-transactional. If you need transaction
+     * support, use {@see Google\Cloud\Datastore\Transaction::insertBatch()}.
+     *
+     * Example:
+     * ```
+     *
+     * $entities = [
+     *     $datastore->entity('Person', ['firstName' => 'Bob']),
+     *     $datastore->entity('Person', ['firstName' => 'John'])
+     * ];
+     *
+     * $datastore->insertBatch($entities);
+     * ```
+     *
+     * @see https://cloud.google.com/datastore/docs/reference/rest/v1/projects/commit Commit API documentation
+     *
+     * @param EntityInterface[] $entities the entities to be inserted
      * @param array             $options  [optional] Configuration options
      *
-     * @return Key[] the keys of the inserted entities
+     * @return Key[]
      */
     public function insertBatch(array $entities, array $options = [])
     {
         $mutations = [];
+
         foreach ($entities as $entity) {
             $mutations[] = $this->operation->mutation('insert', $entity, Entity::class);
         }
@@ -155,36 +84,84 @@ class DatastoreClient extends BaseDatastoreClient
     /**
      * Update an entity.
      *
-     * @param array $options [optional] Configuration options
+     * Please note that updating a record in Cloud Datastore will replace the
+     * existing record. Adding, editing or removing a single property is only
+     * possible by first retrieving the entire entity in its existing state.
      *
-     * @return null|Key
+     * Update by this method is non-transactional. If you need transaction
+     * support, use {@see Google\Cloud\Datastore\Transaction::update()}.
+     *
+     * Example:
+     * ```
+     * $entity['firstName'] = 'John';
+     *
+     * $datastore->update($entity);
+     * ```
+     *
+     * @see https://cloud.google.com/datastore/docs/reference/rest/v1/projects/commit Commit API documentation
+     *
+     * @param EntityInterface $entity  the entity to be updated
+     * @param array           $options [optional] {
+     *                                 Configuration Options
+     *
+     * @var bool $allowOverwrite Entities must be updated as an entire
+     *           resource. Patch operations are not supported. Because entities
+     *           can be created manually, or obtained by a lookup or query, it
+     *           is possible to accidentally overwrite an existing record with a
+     *           new one when manually creating an entity. To provide additional
+     *           safety, this flag must be set to `true` in order to update a
+     *           record when the entity provided was not obtained through a
+     *           lookup or query. **Defaults to** `false`.
+     *           }
+     *
+     * @return Key
+     *
+     * @throws \DomainException if a conflict occurs, fail
      */
     public function update(EntityInterface $entity, array $options = [])
     {
-        $keys = $this->updateBatch([$entity], $options);
-
-        return $keys[0] ?? null;
+        return $this->updateBatch([$entity], $options)[0];
     }
 
     /**
      * Update multiple entities.
      *
-     * @param EntityInterface[] $entities the entities to update
-     * @param array             $options  [optional] Configuration options
+     * Please note that updating a record in Cloud Datastore will replace the
+     * existing record. Adding, editing or removing a single property is only
+     * possible by first retrieving the entire entity in its existing state.
+     *
+     * Update by this method is non-transactional. If you need transaction
+     * support, use {@see Google\Cloud\Datastore\Transaction::updateBatch()}.
+     *
+     * Example:
+     * ```
+     * $entities[0]['firstName'] = 'Bob';
+     * $entities[1]['firstName'] = 'John';
+     *
+     * $datastore->updateBatch($entities);
+     * ```
+     *
+     * @see https://cloud.google.com/datastore/docs/reference/rest/v1/projects/commit Commit API documentation
+     *
+     * @param EntityInterface[] $entities the entities to be updated
+     * @param array             $options  [optional] {
+     *                                    Configuration Options
+     *
+     * @var bool $allowOverwrite Entities must be updated as an entire
+     *           resource. Patch operations are not supported. Because entities
+     *           can be created manually, or obtained by a lookup or query, it
+     *           is possible to accidentally overwrite an existing record with a
+     *           new one when manually creating an entity. To provide additional
+     *           safety, this flag must be set to `true` in order to update a
+     *           record when the entity provided was not obtained through a
+     *           lookup or query. **Defaults to** `false`.
+     *           }
      *
      * @return Key[]
      */
     public function updateBatch(array $entities, array $options = [])
     {
-        $options['allowOverwrite'] = $options['allowOverwrite'] ?? false;
-        $this->operation->checkOverwrite($entities, $options['allowOverwrite']);
-
-        $mutations = [];
-        foreach ($entities as $entity) {
-            $mutations[] = $this->operation->mutation('update', $entity, Entity::class);
-        }
-
-        $result = $this->operation->commit($mutations, $options);
+        $result = parent::updateBatch($entities, $options);
 
         return $this->handleMutationResult($entities, $result);
     }
@@ -192,34 +169,83 @@ class DatastoreClient extends BaseDatastoreClient
     /**
      * Upsert an entity.
      *
-     * @param array $options [optional] Configuration options
+     * Upsert will create a record if one does not already exist, or overwrite
+     * existing record if one already exists.
      *
-     * @return null|Key
+     * Please note that upserting a record in Cloud Datastore will replace the
+     * existing record, if one exists. Adding, editing or removing a single
+     * property is only possible by first retrieving the entire entity in its
+     * existing state.
+     *
+     * An entity with incomplete keys will be allocated an ID prior to insertion.
+     *
+     * Upsert by this method is non-transactional. If you need transaction
+     * support, use {@see Google\Cloud\Datastore\Transaction::upsert()}.
+     *
+     * Example:
+     * ```
+     * $key = $datastore->key('Person', 'Bob');
+     * $entity = $datastore->entity($key, ['firstName' => 'Bob']);
+     *
+     * $datastore->upsert($entity);
+     * ```
+     *
+     * @see https://cloud.google.com/datastore/docs/reference/rest/v1/projects/commit Commit API documentation
+     *
+     * @param EntityInterface $entity  the entity to be upserted
+     * @param array           $options [optional] Configuration Options
+     *
+     * @return Key The entity key
+     *
+     * @throws \DomainException if a conflict occurs, fail
      */
     public function upsert(EntityInterface $entity, array $options = [])
     {
-        $keys = $this->upsertBatch([$entity], $options);
-
-        return $keys[0] ?? null;
+        return $this->upsertBatch([$entity], $options)[0];
     }
 
     /**
      * Upsert multiple entities.
      *
-     * Overrides the base upsertBatch to differentiate between incomplete keys (inserts)
-     * and named keys (upserts), and returns an array of final Key objects.
+     * Upsert will create a record if one does not already exist, or overwrite
+     * an existing record if one already exists.
      *
-     * @param EntityInterface[] $entities the entities to upsert
-     * @param array             $options  [optional] Configuration options
+     * Please note that upserting a record in Cloud Datastore will replace the
+     * existing record, if one exists. Adding, editing or removing a single
+     * property is only possible by first retrieving the entire entity in its
+     * existing state.
      *
-     * @return Key[]
+     * Any entity with incomplete keys will be allocated an ID prior to insertion.
+     *
+     * Upsert by this method is non-transactional. If you need transaction
+     * support, use {@see Google\Cloud\Datastore\Transaction::upsertBatch()}.
+     *
+     * Example:
+     * ```
+     * $keys = [
+     *     $datastore->key('Person', 'Bob'),
+     *     $datastore->key('Person', 'John')
+     * ];
+     *
+     * $entities = [
+     *     $datastore->entity($keys[0], ['firstName' => 'Bob']),
+     *     $datastore->entity($keys[1], ['firstName' => 'John'])
+     * ];
+     *
+     * $datastore->upsertBatch($entities);
+     * ```
+     *
+     * @see https://cloud.google.com/datastore/docs/reference/rest/v1/projects/commit Commit API documentation
+     *
+     * @param EntityInterface[] $entities the entities to be upserted
+     * @param array             $options  [optional] Configuration Options
+     *
+     * @return Key[] array of keys updated
      */
     public function upsertBatch(array $entities, array $options = [])
     {
-        $options['allowOverwrite'] = $options['allowOverwrite'] ?? true;
-        $this->operation->checkOverwrite($entities, $options['allowOverwrite']);
-
         $mutations = [];
+
         foreach ($entities as $entity) {
             if (Key::STATE_INCOMPLETE === $entity->key()->state()) {
                 $mutations[] = $this->operation->mutation('insert', $entity, Entity::class);
@@ -233,34 +259,31 @@ class DatastoreClient extends BaseDatastoreClient
         return $this->handleMutationResult($entities, $result);
     }
 
-    /**
-     * Delete multiple entities by key.
-     *
-     * @param Key[] $keys    the keys to delete
-     * @param array $options [optional] Configuration options
-     *
-     * @return int the number of deleted keys
-     */
-    public function deleteBatch(array $keys, array $options = [])
+    public static function shouldRetry($ex, $retryAttempt = 1)
     {
-        $mutations = [];
-        foreach ($keys as $key) {
-            $mutations[] = $this->operation->mutation('delete', $key, Key::class);
+        if (str_contains((string) $ex, 'too much contention on these datastore entities')) {
+            Log::info('ExponentialBackoff: retrying datastore operation: too much contention on these datastore entities');
+
+            return true;
+        }
+        if (str_contains((string) $ex, 'Connection reset by peer')) {
+            Log::info('ExponentialBackoff: retrying datastore operation: Connection reset by peer');
+
+            return true;
+        }
+        if (str_contains((string) $ex, '"status": "UNAVAILABLE"')) {
+            Log::info('ExponentialBackoff: retrying datastore operation: UNAVAILABLE');
+
+            return true;
         }
 
-        $this->operation->commit($mutations, $options);
-
-        return \count($keys);
+        return false;
     }
 
     /**
-     * Processes the result of a commit operation to update entity keys and return them.
-     *
-     * @param EntityInterface[] $entities
-     *
-     * @return Key[]
+     * Handle mutation results.
      */
-    private function handleMutationResult(array $entities, array $result): array
+    protected function handleMutationResult(array $entities, array $result)
     {
         $keys = [];
 

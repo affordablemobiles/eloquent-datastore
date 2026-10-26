@@ -4,99 +4,114 @@ declare(strict_types=1);
 
 namespace AffordableMobiles\EloquentDatastore\Query;
 
-use Google\Cloud\Datastore\EntityInterface;
+use AffordableMobiles\EloquentDatastore\Collection;
 use Google\Cloud\Datastore\Key;
-use Illuminate\Database\Query\Builder as BaseBuilder;
 use Illuminate\Database\Query\Processors\Processor as BaseProcessor;
 
 class Processor extends BaseProcessor
 {
     /**
-     * Process the results of a "select" query.
+     * Process Datastore Results.
      *
-     * @param iterable  $results
-     * @param null|Key  $excludeKey
+     * @param null|mixed $excludeKey
+     * @param mixed      $builder
+     * @param mixed      $results
      *
-     * @return array
+     * @return mixed
      */
-    public function processResults(BaseBuilder $query, $results, $excludeKey = null)
+    public function processResults($builder, $results, $excludeKey = null)
     {
-        $entities = [];
+        $entities       = [];
+        $nextPageCursor = null;
 
-        if (isset($results['found'])) {
-            foreach ($results['found'] as $result) {
-                $entities[] = $this->processSingleResult($query, $result, $excludeKey);
-            }
-            if (isset($results['cursor'])) {
-                $query->endCursor = $results['cursor'];
-            }
-        } elseif (is_iterable($results)) {
-            $nextPageCursor = null;
-
-            foreach ($results as $result) {
-                $nextPageCursor = $result->cursor();
-                $entities[]     = $this->processSingleResult($query, $result, $excludeKey);
-            }
-
-            $query->endCursor = $nextPageCursor;
+        foreach ($results as $result) {
+            $entities[]     = $this->processSingleResult($builder, $result, $excludeKey);
+            $nextPageCursor = $result->cursor();
         }
 
-        return array_values(array_filter($entities));
+        $entities = array_values(array_filter($entities));
+
+        return [
+            'results' => new Collection($entities),
+            'cursor'  => $nextPageCursor,
+        ];
     }
 
     /**
-     * Process a single entity result from a query.
+     * Process single entity result.
      *
-     * @param null|Key $excludeKey
-     *
-     * @return array
+     * @param mixed      $builder
+     * @param mixed      $result
+     * @param null|mixed $excludeKey
      */
-    public function processSingleResult(BaseBuilder $query, EntityInterface $result, $excludeKey = null)
+    public function processSingleResult($builder, $result, $excludeKey = null): array
     {
-        if ($excludeKey instanceof Key) {
-            if ($result->key() == $excludeKey) {
-                return [];
-            }
+        $entity = $result->get();
+
+        if ($excludeKey instanceof Key && $result->key() == $excludeKey) {
+            return [];
         }
 
         $path = $result->key()->path();
         $end  = end($path);
 
-        if ($query->keysOnly) {
-            $entity = [];
-        } else {
-            $entity = $result->get();
-        }
-
-        if (isset($end['name'])) {
-            $entity['id'] = $end['name'];
-        } elseif (isset($end['id'])) {
-            $entity['id'] = $end['id'];
-        }
-
-        $entity['_key']  = $end;
-        $entity['_keys'] = $path;
-
-        $entity['__key__'] = $query->getKey($result->key());
-
-        $parentKey            = null;
-        $parentPath           = \array_slice($path, 0, -1);
-        $lastAncestorElement  = end($parentPath);
-
-        if ($lastAncestorElement && isset($lastAncestorElement['kind']) && (isset($lastAncestorElement['id']) || isset($lastAncestorElement['name']))) {
-            $parentKey = $query->getClient()->key($lastAncestorElement['kind'], $lastAncestorElement['id'] ?? $lastAncestorElement['name']);
-            if (\count($parentPath) > 1) {
-                $grandParentPath = \array_slice($parentPath, 0, -1);
-                foreach (array_reverse($grandParentPath) as $part) {
-                    if (isset($part['kind']) && (isset($part['id']) || isset($part['name']))) {
-                        $ancestor = $query->getClient()->key($part['kind'], $part['id'] ?? $part['name']);
-                        $parentKey->ancestorKey($ancestor);
-                    }
-                }
-            }
-        }
-        $entity['__parent__'] = $parentKey;
+        $entity['id']         = $end['name'] ?? $end['id'];
+        $entity['_key']       = $end;
+        $entity['_keys']      = $result->key()->path();
+        $entity['__key__']    = $result->key();
+        $entity['__parent__'] = self::getParentKey($result->key());
 
         return $entity;
+    }
+
+    public static function getParentKey(Key $sourceKey): ?Key
+    {
+        $path = $sourceKey->path();
+
+        // A key with 1 or 0 elements in its path has no parent.
+        if (\count($path) <= 1) {
+            return null;
+        }
+
+        // Get the path for the parent (all elements except the last one).
+        $parentPath = \array_slice($path, 0, -1);
+
+        // We need to get the other properties (project, namespace, database)
+        // from the source key to construct a new, valid key.
+        $keyData   = $sourceKey->jsonSerialize();
+        $partition = $keyData['partitionId'];
+
+        // Get the project ID (required for the constructor)
+        $projectId = $partition['projectId'];
+
+        // Build the options array for the new key
+        $options = [
+            'path'        => $parentPath,
+            'namespaceId' => $partition['namespaceId'] ?? null,
+            'databaseId'  => $partition['databaseId']  ?? null,
+        ];
+
+        // Create the new parent Key object.
+        return new Key($projectId, $options);
+    }
+
+    /**
+     * Normalize a key path array to ensure consistent caching.
+     * Casts both 'id' and 'name' components to strings.
+     */
+    public static function normalizeKeyPath(array $path): array
+    {
+        return array_map(static function ($segment) {
+            // Cast 'id' (numeric ID) to string
+            if (isset($segment['id'])) {
+                $segment['id'] = (string) $segment['id'];
+            }
+            // Cast 'name' (string ID) to string, just in case it's numeric-like
+            if (isset($segment['name'])) {
+                $segment['name'] = (string) $segment['name'];
+            }
+
+            return $segment;
+        }, $path);
     }
 }
