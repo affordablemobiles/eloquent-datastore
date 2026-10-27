@@ -131,6 +131,11 @@ final class DriverBugsTest extends TestCase
         $partialSelect->refresh();
         self::assertFalse($partialSelect->isPartial);
         self::assertSame(['a'], $partialSelect->tags);
+
+        $freshOrder = $partialSelect->fresh();
+        self::assertNotNull($freshOrder);
+        self::assertFalse($freshOrder->isPartial);
+        self::assertSame(['a'], $freshOrder->tags);
     }
 
     public function testGreaterThanOperatorWithoutTabAndUppercaseOrderBy(): void

@@ -102,13 +102,13 @@ class Collection extends BaseCollection
         $model->newModelQuery()->toBase()->delete($keys);
 
         $this->each(static function ($item): void {
-            $item->exists = false;
             if (\method_exists($item, 'getCacheTagsToInvalidateOnUpdate')) {
                 $baseQuery = $item->newModelQuery()->toBase();
                 foreach ($item->getCacheTagsToInvalidateOnUpdate() as $tag) {
                     $baseQuery->flushQueryCacheWithTag((string) $tag);
                 }
             }
+            $item->exists = false;
         });
 
         return true;
