@@ -74,12 +74,20 @@ trait QueriesDatastore
 
             return $this->connection->runWithLogging($logQuery, $logBindings, function () use ($key, $clientOptions) {
                 if (\is_array($key)) {
-                    $result = (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
-                        [$this->getClient(), 'lookupBatch'],
-                        [$key, $clientOptions],
-                    );
+                    $found = [];
 
-                    return array_map(fn ($res) => $this->processor->processSingleResult($this, $res), $result['found'] ?? []);
+                    foreach (\array_chunk(array_values($key), 1000) as $chunk) {
+                        $result = (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
+                            [$this->getClient(), 'lookupBatch'],
+                            [$chunk, $clientOptions],
+                        );
+
+                        foreach ($result['found'] ?? [] as $res) {
+                            $found[] = $this->processor->processSingleResult($this, $res);
+                        }
+                    }
+
+                    return $found;
                 }
 
                 $result = (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
@@ -120,6 +128,24 @@ trait QueriesDatastore
                 }
             }
 
+            if (true === $this->distinct) {
+                if (empty($projectionColumns)) {
+                    throw new \LogicException('must specify columns for distinct query');
+                }
+            } elseif (\is_array($this->distinct)) {
+                $distinctColumns = array_values(array_filter(
+                    $this->distinct,
+                    static fn ($col) => !\in_array($col, ['id', '_key', '_keys', '__key__', '__parent__'], true)
+                ));
+                if (empty($distinctColumns)) {
+                    throw new \LogicException('must specify columns for distinct query');
+                }
+                if (empty($projectionColumns) && !$keysOnlyProjection) {
+                    $projectionColumns      = $distinctColumns;
+                    $this->lastQueryColumns = $distinctColumns;
+                }
+            }
+
             $query = $this->getClient()->query()->kind($this->from)
                 ->projection($projectionColumns)
                 ->offset($this->offset)
@@ -139,18 +165,8 @@ trait QueriesDatastore
             }
 
             if (true === $this->distinct) {
-                if (empty($projectionColumns)) {
-                    throw new \LogicException('must specify columns for distinct query');
-                }
                 $query->distinctOn($projectionColumns);
             } elseif (\is_array($this->distinct)) {
-                $distinctColumns = array_values(array_filter(
-                    $this->distinct,
-                    static fn ($col) => !\in_array($col, ['id', '_key', '_keys', '__key__', '__parent__'], true)
-                ));
-                if (empty($distinctColumns)) {
-                    throw new \LogicException('must specify columns for distinct query');
-                }
                 $query->distinctOn($distinctColumns);
             }
 
@@ -286,10 +302,18 @@ trait QueriesDatastore
             'keys' => array_map(static fn (Key $k) => $k->path(), $keys),
         ];
 
-        return $this->connection->runWithLogging($logQuery, $logBindings, fn () => (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
-            [$this->getClient(), 'deleteBatch'],
-            [$keys]
-        ));
+        return $this->connection->runWithLogging($logQuery, $logBindings, function () use ($keys) {
+            $lastResult = null;
+
+            foreach (\array_chunk(array_values($keys), 500) as $chunk) {
+                $lastResult = (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
+                    [$this->getClient(), 'deleteBatch'],
+                    [$chunk]
+                );
+            }
+
+            return $lastResult;
+        });
     }
 
     public function insert(array $values, $options = [])

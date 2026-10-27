@@ -439,8 +439,18 @@ class Builder extends EloquentBuilder
             }
 
             if (empty($id)) {
-                // Emulate a "where 1=0" by filtering on null
-                $this->query->where('__key__', '=', null, $boolean);
+                if ('or' === strtolower((string) $boolean)) {
+                    throw new \LogicException('Datastore does not support OR WHERE clauses.');
+                }
+
+                // Emulate a "where 1=0" by adding a null key sentinel filter
+                $this->query->wheres[] = [
+                    'type'     => 'Basic',
+                    'column'   => '__key__',
+                    'operator' => '=',
+                    'value'    => null,
+                    'boolean'  => $boolean,
+                ];
 
                 return $this;
             }
@@ -449,7 +459,17 @@ class Builder extends EloquentBuilder
         }
 
         if (null === $id || '' === $id || false === $id) {
-            $this->query->where('__key__', '=', null, $boolean);
+            if ('or' === strtolower((string) $boolean)) {
+                throw new \LogicException('Datastore does not support OR WHERE clauses.');
+            }
+
+            $this->query->wheres[] = [
+                'type'     => 'Basic',
+                'column'   => '__key__',
+                'operator' => '=',
+                'value'    => null,
+                'boolean'  => $boolean,
+            ];
 
             return $this;
         }

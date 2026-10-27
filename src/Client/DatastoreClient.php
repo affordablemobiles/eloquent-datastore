@@ -70,15 +70,25 @@ class DatastoreClient extends BaseDatastoreClient
      */
     public function insertBatch(array $entities, array $options = [])
     {
-        $mutations = [];
-
-        foreach ($entities as $entity) {
-            $mutations[] = $this->operation->mutation('insert', $entity, Entity::class);
+        if (empty($entities)) {
+            return [];
         }
 
-        $result = $this->operation->commit($mutations, $options);
+        $keys = [];
 
-        return $this->handleMutationResult($entities, $result);
+        foreach (\array_chunk(array_values($entities), 500) as $chunk) {
+            $mutations = [];
+
+            foreach ($chunk as $entity) {
+                $mutations[] = $this->operation->mutation('insert', $entity, Entity::class);
+            }
+
+            $result = $this->operation->commit($mutations, $options);
+
+            array_push($keys, ...$this->handleMutationResult($chunk, $result));
+        }
+
+        return $keys;
     }
 
     /**
@@ -161,9 +171,19 @@ class DatastoreClient extends BaseDatastoreClient
      */
     public function updateBatch(array $entities, array $options = [])
     {
-        $result = parent::updateBatch($entities, $options);
+        if (empty($entities)) {
+            return [];
+        }
 
-        return $this->handleMutationResult($entities, $result);
+        $keys = [];
+
+        foreach (\array_chunk(array_values($entities), 500) as $chunk) {
+            $result = parent::updateBatch($chunk, $options);
+
+            array_push($keys, ...$this->handleMutationResult($chunk, $result));
+        }
+
+        return $keys;
     }
 
     /**
@@ -244,25 +264,40 @@ class DatastoreClient extends BaseDatastoreClient
      */
     public function upsertBatch(array $entities, array $options = [])
     {
-        $mutations = [];
-
-        foreach ($entities as $entity) {
-            if (Key::STATE_INCOMPLETE === $entity->key()->state()) {
-                $mutations[] = $this->operation->mutation('insert', $entity, Entity::class);
-            } else {
-                $mutations[] = $this->operation->mutation('upsert', $entity, Entity::class);
-            }
+        if (empty($entities)) {
+            return [];
         }
 
-        $result = $this->operation->commit($mutations, $options);
+        $keys = [];
 
-        return $this->handleMutationResult($entities, $result);
+        foreach (\array_chunk(array_values($entities), 500) as $chunk) {
+            $mutations = [];
+
+            foreach ($chunk as $entity) {
+                if (Key::STATE_INCOMPLETE === $entity->key()->state()) {
+                    $mutations[] = $this->operation->mutation('insert', $entity, Entity::class);
+                } else {
+                    $mutations[] = $this->operation->mutation('upsert', $entity, Entity::class);
+                }
+            }
+
+            $result = $this->operation->commit($mutations, $options);
+
+            array_push($keys, ...$this->handleMutationResult($chunk, $result));
+        }
+
+        return $keys;
     }
 
     public static function shouldRetry($ex, $retryAttempt = 1)
     {
         if (str_contains((string) $ex, 'too much contention on these datastore entities')) {
             Log::info('ExponentialBackoff: retrying datastore operation: too much contention on these datastore entities');
+
+            return true;
+        }
+        if (str_contains((string) $ex, '"status": "ABORTED"')) {
+            Log::info('ExponentialBackoff: retrying datastore operation: ABORTED');
 
             return true;
         }
