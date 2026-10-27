@@ -126,6 +126,27 @@ final class DriverBugsTest extends TestCase
         $foundAfterBatchRow = Order::find($order->id);
         self::assertSame(['tag1', 'tag2', 'tag3'], $foundAfterBatchRow->tags);
         self::assertSame('delivered', $foundAfterBatchRow->status);
+
+        $secondOrder = new Order();
+        $secondOrder->forceFill([
+            'tags'   => ['b'],
+            'status' => 'pending',
+        ]);
+        $secondOrder->save();
+
+        Order::query()->toBase()->_upsert(
+            [
+                2 => ['tags' => ['rowA'], 'status' => 'first'],
+                5 => ['tags' => ['rowB'], 'status' => 'second'],
+            ],
+            [
+                5 => $secondOrder->getKey(),
+                2 => $order->getKey(),
+            ]
+        );
+
+        self::assertSame('first', Order::find($order->id)->status);
+        self::assertSame('second', Order::find($secondOrder->id)->status);
     }
 
     public function testPartialProtectionSetWhenColumnsPassedToFindManyAndSelectWhereKey(): void
@@ -145,6 +166,12 @@ final class DriverBugsTest extends TestCase
         self::assertFalse($fullMany->isPartial);
         self::assertSame(['a'], $fullMany->tags);
 
+        $wildcardFind = Order::find($order->id, ['*', 'status']);
+        self::assertFalse($wildcardFind->isPartial);
+
+        $partialGet = Order::get(['status'])->first();
+        self::assertTrue($partialGet->isPartial);
+
         $partialFind = Order::find($order->id, ['status']);
         self::assertTrue($partialFind->isPartial);
 
@@ -159,6 +186,10 @@ final class DriverBugsTest extends TestCase
         self::assertNotNull($freshOrder);
         self::assertFalse($freshOrder->isPartial);
         self::assertSame(['a'], $freshOrder->tags);
+
+        $this->expectException(\LogicException::class);
+        $partialMany->status = 'blocked';
+        Order::query()->getModel()->newCollection([$partialMany])->save();
     }
 
     public function testGreaterThanOperatorWithoutTabAndUppercaseOrderBy(): void
@@ -218,6 +249,9 @@ final class DriverBugsTest extends TestCase
     {
         $user = User::create(['name' => 'Parent User']);
 
+        $plucked = User::query()->toBase()->pluck('name', 'id');
+        self::assertSame('Parent User', $plucked[$user->id]);
+
         $generator = (static function () {
             yield from [new Post(['title' => 'Post 1'])];
             yield from [new Post(['title' => 'Post 2'])];
@@ -225,6 +259,9 @@ final class DriverBugsTest extends TestCase
 
         $saved = $user->posts()->saveMany($generator);
         self::assertCount(2, $saved);
+
+        $projectedPost = $user->posts()->get(['title'])->first();
+        self::assertTrue($projectedPost->isPartial);
 
         $chunkCount = 0;
         DB::connection('datastore')->table('posts')->chunk(10, static function ($rows) use (&$chunkCount): void {

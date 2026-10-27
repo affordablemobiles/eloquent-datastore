@@ -48,13 +48,14 @@ trait QueriesDatastore
                     ->setPaths(['__key__'])
                 ;
             } elseif (!empty($this->columns)) {
-                $properties = array_filter($this->columns, static fn ($col) => 'id' !== $col);
+                $properties = array_values(array_filter(
+                    $this->columns,
+                    static fn ($col) => !\in_array($col, ['id', '_key', '_keys', '__key__', '__parent__'], true)
+                ));
 
-                if (!empty($properties)) {
-                    $clientOptions['propertyMask'] = (new PropertyMask())
-                        ->setPaths($properties)
-                    ;
-                }
+                $clientOptions['propertyMask'] = (new PropertyMask())
+                    ->setPaths(!empty($properties) ? $properties : ['__key__'])
+                ;
             }
 
             $logQuery    = 'datastore:lookup'.(\is_array($key) ? 'Batch' : '');
@@ -97,13 +98,27 @@ trait QueriesDatastore
                 $this->columns = [];
             }
 
+            $projectionColumns  = [];
+            $keysOnlyProjection = false;
+
+            if (!empty($this->columns)) {
+                $projectionColumns = array_values(array_filter(
+                    $this->columns,
+                    static fn ($col) => !\in_array($col, ['id', '_key', '_keys', '__key__', '__parent__'], true)
+                ));
+
+                if (empty($projectionColumns)) {
+                    $keysOnlyProjection = true;
+                }
+            }
+
             $query = $this->getClient()->query()->kind($this->from)
-                ->projection($this->columns)
+                ->projection($projectionColumns)
                 ->offset($this->offset)
                 ->limit($this->limit)
             ;
 
-            if ($this->keysOnly) {
+            if ($this->keysOnly || $keysOnlyProjection) {
                 $query->keysOnly();
             }
 
@@ -116,10 +131,10 @@ trait QueriesDatastore
             }
 
             if (true === $this->distinct) {
-                if (empty($this->columns)) {
+                if (empty($projectionColumns)) {
                     throw new \LogicException('must specify columns for distinct query');
                 }
-                $query->distinctOn($this->columns);
+                $query->distinctOn($projectionColumns);
             } elseif (\is_array($this->distinct)) {
                 $query->distinctOn($this->distinct);
             }
@@ -156,13 +171,13 @@ trait QueriesDatastore
             $logQuery    = 'datastore:runQuery';
             $logBindings = [
                 'kind'       => $this->from,
-                'projection' => $this->columns,
+                'projection' => $projectionColumns,
                 'wheres'     => $this->wheres,
                 'orders'     => $this->orders,
                 'limit'      => $this->limit,
                 'offset'     => $this->offset,
                 'ancestor'   => $this->ancestor instanceof Key ? $this->ancestor->path() : false,
-                'keysOnly'   => $this->keysOnly,
+                'keysOnly'   => $this->keysOnly || $keysOnlyProjection,
                 'distinctOn' => $this->distinct,
                 'options'    => $this->getClientOptions(),
             ];
@@ -367,8 +382,6 @@ trait QueriesDatastore
         if (!$this->isBatchValuesArray($values)) {
             $values = [$values];
         } else {
-            $keys   = array_values($keys);
-            $values = array_values($values);
             foreach ($values as $skey => $svalue) {
                 ksort($svalue);
                 $values[$skey] = $svalue;
@@ -386,7 +399,7 @@ trait QueriesDatastore
                 unset($value['id']);
             }
 
-            $key = $keys[$index];
+            $key = $keys[$index] ?? null;
 
             if ($key instanceof Key) {
                 $entities[] = $this->getClient()->entity($key, $value, $options);
