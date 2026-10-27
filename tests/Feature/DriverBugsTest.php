@@ -106,7 +106,7 @@ final class DriverBugsTest extends TestCase
                 'tags'   => ['tag1', 'tag2'],
                 'status' => 'shipped',
             ],
-            [$order->getKey()]
+            [5 => $order->getKey()]
         );
 
         $found = Order::find($order->id);
@@ -217,11 +217,15 @@ final class DriverBugsTest extends TestCase
     {
         $user       = new UuidUser();
         $user->uuid = '0';
+        $user->name = 'Zero User';
         $user->save();
 
         $found = UuidUser::find('0');
         self::assertNotNull($found);
         self::assertSame('0', $found->uuid);
+
+        $pluckedByCustomKey = UuidUser::pluck('name', 'uuid');
+        self::assertSame('Zero User', $pluckedByCustomKey['0']);
     }
 
     public function testCollectionDeleteInvalidatesFindCache(): void

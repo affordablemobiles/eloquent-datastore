@@ -92,23 +92,28 @@ class Collection extends BaseCollection
             return true;
         }
 
-        $model = $this->prepareBulkQuery();
+        $model     = $this->prepareBulkQuery();
+        $baseQuery = $model->newModelQuery()->toBase();
 
         // Iterate over the models and get their full Key object,
         // which includes the necessary ancestor path for descendants.
         $keys = $this->map(static fn ($model) => $model->getKey())->all();
 
-        $model->newModelQuery()->toBase()->delete($keys);
+        $baseQuery->delete($keys);
 
-        $this->each(static function ($item): void {
+        $tagsToFlush = [];
+        $this->each(static function ($item) use (&$tagsToFlush): void {
             if (\method_exists($item, 'getCacheTagsToInvalidateOnUpdate')) {
-                $baseQuery = $item->newModelQuery()->toBase();
                 foreach ($item->getCacheTagsToInvalidateOnUpdate() as $tag) {
-                    $baseQuery->flushQueryCacheWithTag((string) $tag);
+                    $tagsToFlush[(string) $tag] = true;
                 }
             }
             $item->exists = false;
         });
+
+        foreach (array_keys($tagsToFlush) as $tag) {
+            $baseQuery->flushQueryCacheWithTag($tag);
+        }
 
         return true;
     }

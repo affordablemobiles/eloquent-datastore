@@ -158,6 +158,34 @@ class Builder extends EloquentBuilder
         )->all();
     }
 
+    /**
+     * Get an array with the values of a given column, translating custom primary key aliases.
+     *
+     * @param string      $column
+     * @param null|string $key
+     *
+     * @return \Illuminate\Support\Collection
+     */
+    public function pluck($column, $key = null)
+    {
+        [$translatedColumn] = $this->translateKeyAliasForColumns([$column]);
+        $translatedKey      = null !== $key ? $this->translateKeyAliasForColumns([$key])[0] : null;
+
+        $results = $this->toBase()->pluck($translatedColumn, $translatedKey);
+
+        if (
+            !$this->model->hasGetMutator($column)
+            && !$this->model->hasCast($column)
+            && !\in_array($column, $this->model->getDates(), true)
+        ) {
+            return $results;
+        }
+
+        return $results->map(function ($value) use ($column) {
+            return $this->model->newFromBuilder([$column => $value])->{$column};
+        });
+    }
+
     public function find($id, $columns = ['*'])
     {
         if (null === $id) {
