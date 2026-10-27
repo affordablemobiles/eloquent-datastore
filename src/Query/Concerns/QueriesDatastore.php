@@ -114,6 +114,12 @@ trait QueriesDatastore
                 $this->columns = [];
             }
 
+            if (null !== $this->limit && $this->limit <= 0) {
+                $this->endCursor = null;
+
+                return new Collection();
+            }
+
             $projectionColumns  = [];
             $keysOnlyProjection = false;
 
@@ -1110,5 +1116,5 @@ trait QueriesDatastore
         }
 
         return true;
-    }
+     }
 }
