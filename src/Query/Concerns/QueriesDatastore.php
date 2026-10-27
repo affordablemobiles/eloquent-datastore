@@ -372,10 +372,11 @@ trait QueriesDatastore
             'keys'  => array_map(static fn ($e) => $e->key()->path(), $entities),
         ];
 
-        $result = $this->connection->runWithLogging($logQuery, $logBindings, fn () => (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
-            [$this->getClient(), 'insertBatch'],
-            [$entities]
-        ));
+        $result = $this->connection->runWithLogging(
+            $logQuery,
+            $logBindings,
+            fn () => $this->getClient()->insertBatch($entities)
+        );
 
         return false !== $result;
     }
@@ -413,10 +414,11 @@ trait QueriesDatastore
             'key' => $entity->key()->path(),
         ];
 
-        return $this->connection->runWithLogging($logQuery, $logBindings, fn () => (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
-            [$this->getClient(), 'insert'],
-            [$entity]
-        ));
+        return $this->connection->runWithLogging(
+            $logQuery,
+            $logBindings,
+            fn () => $this->getClient()->insert($entity)
+        );
     }
 
     public function _upsert(array $values, $keys, $options = [])
@@ -475,10 +477,11 @@ trait QueriesDatastore
             'keys'  => array_map(static fn ($e) => $e->key()->path(), $entities),
         ];
 
-        return $this->connection->runWithLogging($logQuery, $logBindings, fn () => (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
-            [$this->getClient(), 'upsertBatch'],
-            [$entities]
-        ));
+        return $this->connection->runWithLogging(
+            $logQuery,
+            $logBindings,
+            fn () => $this->getClient()->upsertBatch($entities)
+        );
     }
 
     /**
@@ -1116,5 +1119,5 @@ trait QueriesDatastore
         }
 
         return true;
-     }
+    }
 }

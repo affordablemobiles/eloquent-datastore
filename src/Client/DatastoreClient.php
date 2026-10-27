@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AffordableMobiles\EloquentDatastore\Client;
 
+use Google\Cloud\Core\ExponentialBackoff;
 use Google\Cloud\Datastore\DatastoreClient as BaseDatastoreClient;
 use Google\Cloud\Datastore\Entity;
 use Google\Cloud\Datastore\EntityInterface;
@@ -83,7 +84,10 @@ class DatastoreClient extends BaseDatastoreClient
                 $mutations[] = $this->operation->mutation('insert', $entity, Entity::class);
             }
 
-            $result = $this->operation->commit($mutations, $options);
+            $result = (new ExponentialBackoff(6, [self::class, 'shouldRetry']))->execute(
+                [$this->operation, 'commit'],
+                [$mutations, $options]
+            );
 
             array_push($keys, ...$this->handleMutationResult($chunk, $result));
         }
@@ -178,7 +182,9 @@ class DatastoreClient extends BaseDatastoreClient
         $keys = [];
 
         foreach (\array_chunk(array_values($entities), 500) as $chunk) {
-            $result = parent::updateBatch($chunk, $options);
+            $result = (new ExponentialBackoff(6, [self::class, 'shouldRetry']))->execute(
+                fn () => parent::updateBatch($chunk, $options)
+            );
 
             array_push($keys, ...$this->handleMutationResult($chunk, $result));
         }
@@ -281,7 +287,10 @@ class DatastoreClient extends BaseDatastoreClient
                 }
             }
 
-            $result = $this->operation->commit($mutations, $options);
+            $result = (new ExponentialBackoff(6, [self::class, 'shouldRetry']))->execute(
+                [$this->operation, 'commit'],
+                [$mutations, $options]
+            );
 
             array_push($keys, ...$this->handleMutationResult($chunk, $result));
         }

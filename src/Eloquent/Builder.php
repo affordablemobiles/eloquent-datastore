@@ -85,6 +85,7 @@ class Builder extends EloquentBuilder
         $translatedColumns = $this->translateKeyAliasForColumns($columns);
 
         // Call the underlying Query\Builder's select
+        $this->query->lastQueryColumns = null;
         $this->query->select($translatedColumns);
 
         return $this;
@@ -351,7 +352,7 @@ class Builder extends EloquentBuilder
                     // Remap this part of the array query
                     $this->whereKey($val, $boolean);
                     unset($column[$key]);
-                } elseif (\is_array($val)) {
+                } elseif (\is_int($key) && \is_array($val)) {
                     $tupleValues = array_values($val);
                     if (2 === \count($tupleValues)) {
                         $this->where($tupleValues[0], '=', $tupleValues[1], $boolean);
@@ -490,7 +491,7 @@ class Builder extends EloquentBuilder
     {
         $instance = $this->newModelInstance();
 
-        $effectiveColumns = $this->query->columns ?? ($this->query->lastQueryColumns ?? null);
+        $effectiveColumns = $this->query->lastQueryColumns ?? $this->query->columns;
 
         // Check if the query was a projection (partial load)
         // If columns is set and does not contain '*', it's partial.
