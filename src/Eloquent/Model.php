@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\MassAssignmentException;
 use Illuminate\Database\Eloquent\MissingAttributeException;
 use Illuminate\Database\Eloquent\Model as BaseModel;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Collection as BaseCollection;
 
 abstract class Model extends BaseModel
@@ -348,8 +349,9 @@ abstract class Model extends BaseModel
             ];
         }
 
-        $keyName = $this->getKeyName();
-        if (empty($attributes) && (!isset($this->attributes[$keyName]) || '' === $this->attributes[$keyName])) {
+        $keyName  = $this->getKeyName();
+        $keyValue = $this->attributes[$keyName] ?? null;
+        if (empty($attributes) && (null === $keyValue || '' === $keyValue || false === $keyValue)) {
             return [];
         }
 
@@ -500,10 +502,15 @@ abstract class Model extends BaseModel
             $this->getKey()
         );
 
-        if (null !== $rawAttributes) {
-            $this->setRawAttributes($rawAttributes);
-            $this->isPartial = false;
+        if (null === $rawAttributes) {
+            throw (new ModelNotFoundException())->setModel(
+                static::class,
+                $this->getKeyAttribute()
+            );
         }
+
+        $this->setRawAttributes($rawAttributes);
+        $this->isPartial = false;
 
         $this->syncOriginal();
 
@@ -640,8 +647,9 @@ abstract class Model extends BaseModel
                 )
             );
         } else {
-            $keyName = $this->getKeyName();
-            if (!isset($this->attributes[$keyName]) || '' === $this->attributes[$keyName]) {
+            $keyName  = $this->getKeyName();
+            $keyValue = $this->attributes[$keyName] ?? null;
+            if (null === $keyValue || '' === $keyValue || false === $keyValue) {
                 throw new MissingAttributeException($this, $keyName);
             }
 

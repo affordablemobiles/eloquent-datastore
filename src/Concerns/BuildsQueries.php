@@ -30,6 +30,12 @@ trait BuildsQueries
             $countResults = $results->count();
 
             if (0 === $countResults) {
+                if ($hasAncestor && 1 === $count && !empty($cursor)) {
+                    unset($results);
+
+                    continue;
+                }
+
                 break;
             }
 
@@ -79,6 +85,10 @@ trait BuildsQueries
                 ++$page;
 
                 if (0 === $countResults) {
+                    if ($hasAncestor && 1 === $chunkSize && !empty($cursor)) {
+                        continue;
+                    }
+
                     return;
                 }
 
