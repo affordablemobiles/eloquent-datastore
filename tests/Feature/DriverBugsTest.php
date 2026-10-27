@@ -8,6 +8,8 @@ use AffordableMobiles\EloquentDatastore\Pagination\Cursor;
 use AffordableMobiles\EloquentDatastore\Tests\TestCase;
 use AffordableMobiles\EloquentDatastore\Tests\TestModels\BasketCached;
 use AffordableMobiles\EloquentDatastore\Tests\TestModels\Order;
+use AffordableMobiles\EloquentDatastore\Tests\TestModels\Post;
+use AffordableMobiles\EloquentDatastore\Tests\TestModels\User;
 use AffordableMobiles\EloquentDatastore\Tests\TestModels\UuidUser;
 use Google\Cloud\Datastore\Key;
 use Illuminate\Support\Facades\DB;
@@ -25,6 +27,8 @@ final class DriverBugsTest extends TestCase
         'orders',
         'baskets',
         'uuid_users',
+        'users',
+        'posts',
     ];
 
     public function testDatastoreConnectionMagicCallReturnsValue(): void
@@ -108,6 +112,20 @@ final class DriverBugsTest extends TestCase
         $found = Order::find($order->id);
         self::assertSame(['tag1', 'tag2'], $found->tags);
         self::assertSame('shipped', $found->status);
+
+        Order::query()->toBase()->_upsert(
+            [
+                [
+                    'tags'   => ['tag1', 'tag2', 'tag3'],
+                    'status' => 'delivered',
+                ],
+            ],
+            $order->getKey()
+        );
+
+        $foundAfterBatchRow = Order::find($order->id);
+        self::assertSame(['tag1', 'tag2', 'tag3'], $foundAfterBatchRow->tags);
+        self::assertSame('delivered', $foundAfterBatchRow->status);
     }
 
     public function testPartialProtectionSetWhenColumnsPassedToFindManyAndSelectWhereKey(): void
@@ -119,11 +137,16 @@ final class DriverBugsTest extends TestCase
         ]);
         $order->save();
 
+        $reusableBuilder = Order::query();
+        $partialMany     = $reusableBuilder->findMany([$order->id], ['status'])->first();
+        self::assertTrue($partialMany->isPartial);
+
+        $fullMany = $reusableBuilder->findMany([$order->id])->first();
+        self::assertFalse($fullMany->isPartial);
+        self::assertSame(['a'], $fullMany->tags);
+
         $partialFind = Order::find($order->id, ['status']);
         self::assertTrue($partialFind->isPartial);
-
-        $partialMany = Order::findMany([$order->id], ['status'])->first();
-        self::assertTrue($partialMany->isPartial);
 
         $partialSelect = Order::select('status')->whereKey($order->id)->get()->first();
         self::assertTrue($partialSelect->isPartial);
@@ -189,5 +212,24 @@ final class DriverBugsTest extends TestCase
         $basketsKey = DB::connection('datastore')->table('baskets')->generatePlainCacheKey('get');
 
         self::assertNotSame($ordersKey, $basketsKey);
+    }
+
+    public function testBaseQueryBuilderChunkAndDescendantSaveManyWithGenerator(): void
+    {
+        $user = User::create(['name' => 'Parent User']);
+
+        $generator = (static function () {
+            yield from [new Post(['title' => 'Post 1'])];
+            yield from [new Post(['title' => 'Post 2'])];
+        })();
+
+        $saved = $user->posts()->saveMany($generator);
+        self::assertCount(2, $saved);
+
+        $chunkCount = 0;
+        DB::connection('datastore')->table('posts')->chunk(10, static function ($rows) use (&$chunkCount): void {
+            $chunkCount += $rows->count();
+        });
+        self::assertSame(2, $chunkCount);
     }
 }
