@@ -21,87 +21,56 @@ abstract class Model extends BaseModel
     use Concerns\QueryCacheable;
 
     /**
-     * The name of the "expire at" column.
-     *
      * @var null|string
      */
     public const EXPIRE_AT = 'expire_at';
 
     /**
-     * Indicates if the IDs are auto-incrementing.
-     *
      * @var bool
      */
     public $incrementing = true;
 
     /**
-     * The cache driver to be used.
-     *
      * @var string
      */
     public $cacheDriver = 'array';
 
     /**
-     * Indicates if the model was retrieved with a partial set of columns (projection).
-     *
      * @var bool
      */
     public $isPartial = false;
 
     /**
-     * Invalidate the cache automatically
-     * upon update in the database.
-     *
      * @var bool
      */
     protected static $flushCacheOnUpdate = true;
 
     /**
-     * Set default connection to datastore.
-     *
      * @var string
      */
     protected $connection = 'datastore';
 
     /**
-     * The Datastore `namespace` to use for this model.
-     *  null / unspecified means it'll be the default.
-     *
      * @var null|string
      */
     protected $namespace;
 
     /**
-     * A list of attributes to exclude from the default indexing strategy.
-     *
-     * @var string
+     * @var array<int, string>
      */
     protected $excludeFromIndexes = [];
 
     /**
-     * The primary key for the model.
-     *
-     * This property defines a user-friendly "alias" for the scalar (string or int)
-     * identifier of the entity's true Datastore Key (`__key__`).
-     *
-     * By default, this is 'id'. You can override it (e.g., to 'uuid'),
-     * and the driver will automatically handle the two-way mapping for all
-     * Eloquent operations (find, where, save, hydrate, etc.).
-     *
      * @var string
      */
     protected $primaryKey = 'id';
 
     /**
-     * The "type" of the primary key ID.
-     *
      * @var string
      */
     protected $keyType = 'int';
 
     /**
-     * Create a new Eloquent model instance.
-     *
      * @param array<string, mixed> $attributes
      *
      * @throws \LogicException
@@ -150,14 +119,12 @@ abstract class Model extends BaseModel
             return $key;
         }
 
-        // Case 1: Model has a __key__ (from DB). Use it. It's definitive.
         if (isset($this->attributes['__key__'])) {
             return $this->attributes['__key__'];
         }
 
         $key = null;
         if ((!$this->exists) && $this->incrementing) {
-            // Case 2: New model, auto-incrementing. Create incomplete key.
             $key = $this->getConnection()->getClient()->key(
                 $this->getTable(),
                 null,
@@ -167,14 +134,11 @@ abstract class Model extends BaseModel
                 ]
             );
         } else {
-            // Case 3: Other. (Exists but no __key__, or New and not-incrementing)
-            // Build key from the model's primary key attribute.
             $idValue = $this->attributes[$this->getKeyName()] ?? null;
             $hasId   = null !== $idValue && '' !== $idValue && false !== $idValue;
 
             $key = $this->getConnection()->getClient()->key(
                 $this->getTable(),
-                // Safely handle null $idValue
                 $this->incrementing ? ($hasId ? (int) $idValue : null) : ($hasId ? (string) $idValue : null),
                 [
                     'identifierType' => $this->incrementing ? Key::TYPE_ID : Key::TYPE_NAME,
@@ -191,18 +155,13 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Get the table associated with the model.
-     *
-     * @return string
+     * @return null|string
      */
     public function getNamespace()
     {
         return $this->namespace;
     }
 
-    /**
-     * Get all of the current attributes on the model.
-     */
     public function getAttributes(): array
     {
         $this->mergeAttributesFromCachedCasts();
@@ -238,8 +197,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Destroy the models for the given IDs.
-     *
      * @param array|\Illuminate\Support\Collection|int|string $ids
      *
      * @return int
@@ -260,14 +217,11 @@ abstract class Model extends BaseModel
             return 0;
         }
 
-        // Rework to use events, like base Eloquent
-        $count = 0;
-        // We need to find the models to call delete() on them individually
-        // to fire events and clear caches.
+        $count  = 0;
         $models = (new static())->newQuery()->findMany($ids);
 
         foreach ($models as $model) {
-            if ($model->delete()) { // This will fire events & clear caches
+            if ($model->delete()) {
                 ++$count;
             }
         }
@@ -276,8 +230,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Store DateTime as a DateTime object (instead of converting to string).
-     *
      * @param mixed $value
      */
     public function fromDateTime($value): ?\DateTimeInterface
@@ -286,8 +238,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * If there is no id attribute then make the key as key property.
-     *
      * @param null|mixed $value
      */
     public function getKeyAttribute($value = null)
@@ -296,8 +246,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Save the model to the database.
-     *
      * @return bool
      */
     public function save(array $options = [])
@@ -314,25 +262,14 @@ abstract class Model extends BaseModel
 
         $query = $this->newModelQuery();
 
-        // If the "saving" event returns false we'll bail out of the save and return
-        // false, indicating that the save failed. This provides a chance for any
-        // listeners to cancel save operations if validations fail or whatever.
         if (false === $this->fireModelEvent('saving')) {
             return false;
         }
 
-        // If the model already exists in the database we can just update our record
-        // that is already in this database using the current IDs in this "where"
-        // clause to only update this model. Otherwise, we'll just insert them.
         if ($this->exists) {
             $saved = $this->isDirty()
                         ? $this->performUpsert($query) : true;
-        }
-
-        // If the model is brand new, we'll insert it into our database and set the
-        // ID attribute on the model to the value of the newly inserted row's ID
-        // which is typically an auto-increment value managed by the database.
-        else {
+        } else {
             $saved = $this->performInsert($query);
 
             if (!$this->getConnectionName()
@@ -341,9 +278,6 @@ abstract class Model extends BaseModel
             }
         }
 
-        // If the model is successfully saved, we need to do a few more things once
-        // that is done. We will call the "saved" method here to run any actions
-        // we need to happen after a model gets successfully saved right here.
         if ($saved) {
             $this->finishSave($options);
         }
@@ -363,26 +297,25 @@ abstract class Model extends BaseModel
 
     public function prepareBulkUpsert()
     {
+        if ($this->isPartial) {
+            throw new \LogicException(
+                'Cannot save a partial model. This entity was retrieved with a projection (select/keysOnly) '
+                .'and saving it would overwrite the full entity with partial data, causing data loss. '
+                .'Please retrieve the full entity using find() or get() without select() constraints before saving.'
+            );
+        }
+
         if (!$this->exists) {
             return $this->prepareBulkInsert();
         }
 
-        // If the updating event returns false, we will cancel the update operation so
-        // developers can hook Validation systems into their models and cancel this
-        // operation if the model does not pass validation. Otherwise, we update.
         if (false === $this->fireModelEvent('updating')) {
             return false;
         }
 
-        // Once we have run the update operation, we will fire the "updated" event for
-        // this model instance. This will allow developers to hook into these after
-        // models are updated, giving them a chance to do any special processing.
         $dirty = $this->getDirty();
 
         if (\count($dirty) > 0) {
-            // First we need to create a fresh query instance and touch the creation and
-            // update timestamp on the model which are maintained by us for developer
-            // convenience. Then we will just continue saving the model instances.
             if ($this->usesTimestamps()) {
                 $this->updateTimestamps();
             }
@@ -402,16 +335,10 @@ abstract class Model extends BaseModel
             return false;
         }
 
-        // First we'll need to create a fresh query instance and touch the creation and
-        // update timestamps on this model, which are maintained by us for developer
-        // convenience. After, we will just continue saving these model instances.
         if ($this->usesTimestamps()) {
             $this->updateTimestamps();
         }
 
-        // If the model has an incrementing key, we can use the "insertGetId" method on
-        // the query builder, which will give us back the final inserted ID for this
-        // table from the database. Not all tables have to be incrementing though.
         $attributes = $this->getAttributesForInsert();
 
         if ($this->getIncrementing()) {
@@ -420,10 +347,6 @@ abstract class Model extends BaseModel
                 'attributes' => $attributes,
             ];
         }
-
-        // If the table isn't incrementing we'll simply insert these attributes as they
-        // are. These attribute arrays must contain an "id" column previously placed
-        // there by the developer as the manually determined key for these models.
 
         $keyName = $this->getKeyName();
         if (empty($attributes) && (!isset($this->attributes[$keyName]) || '' === $this->attributes[$keyName])) {
@@ -454,8 +377,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Set a given attribute on the model.
-     *
      * @param string $key
      * @param mixed  $value
      *
@@ -466,12 +387,11 @@ abstract class Model extends BaseModel
     public function setAttribute($key, $value)
     {
         $immutableKeys = [
-            $this->getKeyName(), // The scalar alias (e.g., 'id', 'uuid')
-            '__key__',           // The full Datastore Key object
-            '__parent__',        // The ancestor key reference
+            $this->getKeyName(),
+            '__key__',
+            '__parent__',
         ];
 
-        // If the model already exists and the user is trying to set one of the immutable keys...
         if ($this->exists && \in_array($key, $immutableKeys, true)) {
             throw new \LogicException(
                 "Attempted to modify immutable key attribute '{$key}' on an existing model. Datastore keys cannot be changed."
@@ -484,13 +404,10 @@ abstract class Model extends BaseModel
     public function finishBulkInsert(?Key $key = null)
     {
         if ($key instanceof Key) {
-            $this->attributes['__key__']            = $key;
-            $this->attributes[$this->getKeyName()]  = $this->getDatastoreKeyIdentifier();
+            $this->attributes['__key__']           = $key;
+            $this->attributes[$this->getKeyName()] = $this->getDatastoreKeyIdentifier();
         }
 
-        // We will go ahead and set the exists property to true, so that it is set when
-        // the created event is fired, just in case the developer tries to update it
-        // during the event. This will allow them to do so and run an update here.
         $this->exists = true;
 
         $this->wasRecentlyCreated = true;
@@ -500,9 +417,6 @@ abstract class Model extends BaseModel
         return true;
     }
 
-    /**
-     * Get options for the DatastoreClient.
-     */
     public function getQueryOptions(): array
     {
         return [
@@ -514,8 +428,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Reload a fresh model instance from the database.
-     *
      * @param array|string $with
      * @param array|string $without
      *
@@ -528,7 +440,6 @@ abstract class Model extends BaseModel
         }
 
         if (!empty($with) || !empty($without)) {
-            // Note: Datastore driver does not support eager loading relations.
             throw new \LogicException('$with or $without attribute unsupported');
         }
 
@@ -544,8 +455,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Fill the model with an array of attributes.
-     *
      * @param array<string, mixed> $attributes
      *
      * @return $this
@@ -566,8 +475,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Reload the current model instance with fresh attributes from the database.
-     *
      * @param mixed $with
      * @param mixed $without
      *
@@ -580,7 +487,6 @@ abstract class Model extends BaseModel
         }
 
         if (!empty($with) || !empty($without)) {
-            // Note: Datastore driver does not support eager loading relations.
             throw new \LogicException('$with or $without attribute unsupported');
         }
 
@@ -605,12 +511,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Set the array of model attributes. No checking is done.
-     *
-     * This method is overridden to handle remapping the
-     * Datastore query processor's hardcoded 'id' field
-     * to the model's actual $primaryKey.
-     *
      * @param bool $sync
      *
      * @return $this
@@ -619,9 +519,6 @@ abstract class Model extends BaseModel
     {
         $keyName = $this->getKeyName();
 
-        // If the query processor provided an 'id' and the model's primary
-        // key is *not* 'id', remap the 'id' value to the correct
-        // primary key attribute.
         if (isset($attributes['id']) && 'id' !== $keyName) {
             $attributes[$keyName] = $attributes['id'];
             unset($attributes['id']);
@@ -631,8 +528,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Update the creation and update timestamps.
-     *
      * @return $this
      */
     public function updateTimestamps()
@@ -653,8 +548,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Set the value of the "expire at" attribute.
-     *
      * @param mixed $value
      *
      * @return $this
@@ -667,8 +560,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Get the expiry interval for the record.
-     *
      * @return null|CarbonInterval
      */
     public function getExpireAfterInterval()
@@ -677,8 +568,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Get the name of the "expire at" column.
-     *
      * @return null|string
      */
     public function getExpireAtColumn()
@@ -687,11 +576,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Transform a raw model value using mutators, casts, etc.
-     *
-     * This is overridden to dynamically apply our primary key
-     * accessor logic to whatever $primaryKey is set to.
-     *
      * @param string $key
      * @param mixed  $value
      *
@@ -699,22 +583,14 @@ abstract class Model extends BaseModel
      */
     protected function transformModelValue($key, $value)
     {
-        // Check if the attribute being accessed is the model's primary key
         if ($key === $this->getKeyName()) {
-            // It is. Run our special key identifier logic.
-            // This logic will use the $value if present (from $attributes)
-            // or fall back to the '__key__' property.
             return $this->getDatastoreKeyIdentifier($value);
         }
 
-        // If it's not our primary key, proceed with normal Eloquent logic
-        // (which will check for other accessors, casts, dates, etc.)
         return parent::transformModelValue($key, $value);
     }
 
     /**
-     * Get the identifier (name or ID) from the Datastore Key object.
-     *
      * @param null|mixed $value
      *
      * @return mixed
@@ -726,8 +602,6 @@ abstract class Model extends BaseModel
         }
 
         /** @var ?Key $key */
-        // We must read from $this->attributes directly, as $this->getAttribute('__key__')
-        // will call $this->getAttributes(), which strips '__key__' from the result.
         $key = $this->attributes['__key__'] ?? null;
 
         if ($key instanceof Key) {
@@ -741,8 +615,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Perform a model insert operation.
-     *
      * @return bool
      */
     protected function performInsert(BaseBuilder $query)
@@ -751,18 +623,12 @@ abstract class Model extends BaseModel
             return false;
         }
 
-        // First we'll need to create a fresh query instance and touch the creation and
-        // update timestamps on this model, which are maintained by us for developer
-        // convenience. After, we will just continue saving these model instances.
         if ($this->usesTimestamps()) {
             $this->updateTimestamps();
         }
 
         $attributes = $this->getAttributesForInsert();
 
-        // If the model has an incrementing key, we can use the "insertGetId" method on
-        // the query builder, which will give us back the final inserted ID for this
-        // table from the database. Not all tables have to be incrementing though.
         if ($this->getIncrementing()) {
             $this->insertAndSetId(
                 $query,
@@ -773,12 +639,7 @@ abstract class Model extends BaseModel
                     $attributes
                 )
             );
-        }
-
-        // If the table isn't incrementing we'll simply insert these attributes as they
-        // are. These attribute arrays must contain an "id" column previously placed
-        // there by the developer as the manually determined key for these models.
-        else {
+        } else {
             $keyName = $this->getKeyName();
             if (!isset($this->attributes[$keyName]) || '' === $this->attributes[$keyName]) {
                 throw new MissingAttributeException($this, $keyName);
@@ -799,9 +660,6 @@ abstract class Model extends BaseModel
             $this->attributes['__key__'] = $key;
         }
 
-        // We will go ahead and set the exists property to true, so that it is set when
-        // the created event is fired, just in case the developer tries to update it
-        // during the event. This will allow them to do so and run an update here.
         $this->exists = true;
 
         $this->wasRecentlyCreated = true;
@@ -812,8 +670,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Insert the given attributes and set the ID on the model.
-     *
      * @param array $attributes
      */
     protected function insertAndSetId(BaseBuilder $query, $attributes): void
@@ -827,30 +683,19 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Perform a model update operation.
-     *
      * @param BaseBuilder $query
      *
      * @return bool
      */
     protected function performUpsert(Builder $query)
     {
-        // If the updating event returns false, we will cancel the update operation so
-        // developers can hook Validation systems into their models and cancel this
-        // operation if the model does not pass validation. Otherwise, we update.
         if (false === $this->fireModelEvent('updating')) {
             return false;
         }
 
-        // Once we have run the update operation, we will fire the "updated" event for
-        // this model instance. This will allow developers to hook into these after
-        // models are updated, giving them a chance to do any special processing.
         $dirty = $this->getDirty();
 
         if (\count($dirty) > 0) {
-            // First we need to create a fresh query instance and touch the creation and
-            // update timestamp on the model which are maintained by us for developer
-            // convenience. Then we will just continue saving the model instances.
             if ($this->usesTimestamps()) {
                 $this->updateTimestamps();
             }
@@ -866,8 +711,6 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Set the keys for a select query.
-     *
      * @param BaseBuilder $query
      *
      * @return BaseBuilder
@@ -880,20 +723,10 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * Get the primary key value for a select query.
-     *
      * @return mixed
      */
     protected function getKeyForSelectQuery()
     {
         return $this->original['__key__'] ?? $this->getKey();
     }
-
-    // {@inheritdoc}
-    /* protected function newBaseQueryBuilder()
-    {
-        $connection = $this->getConnection();
-
-        return new QueryBuilder($connection);
-    } */
 }

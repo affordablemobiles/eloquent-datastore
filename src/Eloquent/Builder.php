@@ -99,6 +99,8 @@ class Builder extends EloquentBuilder
      */
     public function get($columns = ['*'])
     {
+        $columns = \is_array($columns) ? $columns : \func_get_args();
+
         $builder = $this->applyScopes();
 
         $wheres = $builder->getQuery()->wheres;
@@ -123,7 +125,7 @@ class Builder extends EloquentBuilder
                 $cleanBuilder->keys();
             }
 
-            $effectiveColumns = (!empty($builder->getQuery()->columns) && ['*'] === $columns)
+            $effectiveColumns = (!empty($builder->getQuery()->columns) && \in_array('*', $columns, true))
                 ? $builder->getQuery()->columns
                 : $columns;
 
@@ -137,6 +139,23 @@ class Builder extends EloquentBuilder
         }
 
         return parent::get($columns);
+    }
+
+    /**
+     * Get the hydrated models without eager loading.
+     *
+     * @param array|string $columns
+     *
+     * @return Model[]|static[]
+     */
+    public function getModels($columns = ['*'])
+    {
+        $columns           = \is_array($columns) ? $columns : \func_get_args();
+        $translatedColumns = $this->translateKeyAliasForColumns($columns);
+
+        return $this->hydrate(
+            $this->query->get($translatedColumns)->all()
+        )->all();
     }
 
     public function find($id, $columns = ['*'])
@@ -381,8 +400,8 @@ class Builder extends EloquentBuilder
         $effectiveColumns = $this->query->columns ?? ($this->query->lastQueryColumns ?? null);
 
         // Check if the query was a projection (partial load)
-        // If columns is set and not just '*', it's partial.
-        $isPartial = !empty($effectiveColumns) && ['*'] !== $effectiveColumns;
+        // If columns is set and does not contain '*', it's partial.
+        $isPartial = !empty($effectiveColumns) && !\in_array('*', (array) $effectiveColumns, true);
 
         // Also check if keysOnly mode was enabled on the underlying query builder
         if ($this->query instanceof QueryBuilder && $this->query->isKeysOnly()) {
