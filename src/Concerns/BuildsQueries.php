@@ -17,7 +17,8 @@ trait BuildsQueries
     {
         $cursor      = null;
         $page        = 1;
-        $hasAncestor = null !== $this->getQuery()->getAncestor();
+        $query       = \method_exists($this, 'getQuery') ? $this->getQuery() : $this;
+        $hasAncestor = null !== $query->getAncestor();
 
         do {
             if (null !== $cursor) {
@@ -65,7 +66,8 @@ trait BuildsQueries
         return LazyCollection::make(function () use ($chunkSize) {
             $cursor      = null;
             $page        = 1;
-            $hasAncestor = null !== $this->getQuery()->getAncestor();
+            $query       = \method_exists($this, 'getQuery') ? $this->getQuery() : $this;
+            $hasAncestor = null !== $query->getAncestor();
 
             while (true) {
                 if (null !== $cursor) {

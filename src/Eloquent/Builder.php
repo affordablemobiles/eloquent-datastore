@@ -378,9 +378,11 @@ class Builder extends EloquentBuilder
     {
         $instance = $this->newModelInstance();
 
+        $effectiveColumns = $this->query->columns ?? ($this->query->lastQueryColumns ?? null);
+
         // Check if the query was a projection (partial load)
         // If columns is set and not just '*', it's partial.
-        $isPartial = !empty($this->query->columns) && $this->query->columns !== ['*'];
+        $isPartial = !empty($effectiveColumns) && ['*'] !== $effectiveColumns;
 
         // Also check if keysOnly mode was enabled on the underlying query builder
         if ($this->query instanceof QueryBuilder && $this->query->isKeysOnly()) {

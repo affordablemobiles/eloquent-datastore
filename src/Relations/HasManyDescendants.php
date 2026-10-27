@@ -110,11 +110,11 @@ class HasManyDescendants extends Relation
     public function saveMany($models)
     {
         if ($models instanceof Collection) {
-            $models = $models->all();
+            $models = array_values($models->all());
         } elseif (is_iterable($models) && !\is_array($models)) {
-            $models = iterator_to_array($models);
+            $models = iterator_to_array($models, false);
         } else {
-            $models = (array) $models;
+            $models = array_values((array) $models);
         }
 
         foreach ($models as $model) {

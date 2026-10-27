@@ -27,6 +27,7 @@ class Builder extends BaseBuilder implements QueryCacheModuleInterface
      */
     public $operators = [
         '=', '<', '>', '<=', '>=',
+        'equal', 'less_than', 'greater_than', 'less_than_or_equal', 'greater_than_or_equal',
         'EQUAL', 'LESS_THAN', 'GREATER_THAN', 'LESS_THAN_OR_EQUAL', 'GREATER_THAN_OR_EQUAL',
     ];
     protected $keysOnly = false;
