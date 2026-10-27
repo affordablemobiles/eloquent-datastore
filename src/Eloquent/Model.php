@@ -85,7 +85,8 @@ abstract class Model extends BaseModel
             && ($this->isFillable('id')
              || $this->hasCast('id')
              || $this->hasAnyGetMutator('id')
-             || $this->hasAnySetMutator('id'))
+             || $this->hasSetMutator('id')
+             || $this->hasAttributeSetMutator('id'))
         ) {
             throw new \LogicException(
                 'The Eloquent Datastore driver uses a hardcoded "id" field for primary key remapping. '
@@ -373,6 +374,8 @@ abstract class Model extends BaseModel
             $this->syncChanges();
 
             $this->fireModelEvent('updated', false);
+
+            $this->syncOriginal();
         }
 
         return true;
@@ -415,6 +418,8 @@ abstract class Model extends BaseModel
         $this->wasRecentlyCreated = true;
 
         $this->fireModelEvent('created', false);
+
+        $this->syncOriginal();
 
         return true;
     }
@@ -485,20 +490,19 @@ abstract class Model extends BaseModel
     public function refresh($with = [], $without = [])
     {
         if (!$this->exists) {
-            return null;
+            return $this;
         }
 
         if (!empty($with) || !empty($without)) {
             throw new \LogicException('$with or $without attribute unsupported');
         }
 
-        $query = $this->newBaseQueryBuilder();
+        $query = $this->newModelQuery()->toBase();
+        $tag   = $this->getCacheTagForFind();
 
-        $query->flushQueryCacheWithTag(
-            $this->getCacheTagForFind()
-        );
+        $query->flushQueryCacheWithTag($tag);
 
-        $rawAttributes = $query->find(
+        $rawAttributes = $query->cacheTags([$tag])->find(
             $this->getKey()
         );
 

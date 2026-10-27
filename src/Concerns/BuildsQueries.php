@@ -21,6 +21,8 @@ trait BuildsQueries
         $hasAncestor = null !== $query->getAncestor();
 
         do {
+            $previousCursor = $cursor;
+
             if (null !== $cursor) {
                 $this->start($cursor);
             }
@@ -30,7 +32,7 @@ trait BuildsQueries
             $countResults = $results->count();
 
             if (0 === $countResults) {
-                if ($hasAncestor && 1 === $count && !empty($cursor)) {
+                if ($hasAncestor && 1 === $count && !empty($cursor) && $cursor !== $previousCursor) {
                     unset($results);
 
                     continue;
@@ -49,7 +51,7 @@ trait BuildsQueries
             unset($results);
 
             ++$page;
-        } while ($countResults === $count || ($hasAncestor && $countResults === $count - 1 && !empty($cursor)));
+        } while ($countResults === $count || ($hasAncestor && $countResults === $count - 1 && !empty($cursor) && $cursor !== $previousCursor));
 
         return true;
     }
@@ -76,6 +78,8 @@ trait BuildsQueries
             $hasAncestor = null !== $query->getAncestor();
 
             while (true) {
+                $previousCursor = $cursor;
+
                 if (null !== $cursor) {
                     $this->start($cursor);
                 }
@@ -85,7 +89,7 @@ trait BuildsQueries
                 ++$page;
 
                 if (0 === $countResults) {
-                    if ($hasAncestor && 1 === $chunkSize && !empty($cursor)) {
+                    if ($hasAncestor && 1 === $chunkSize && !empty($cursor) && $cursor !== $previousCursor) {
                         continue;
                     }
 
@@ -96,7 +100,7 @@ trait BuildsQueries
                     yield $result;
                 }
 
-                if ($countResults < $chunkSize && !($hasAncestor && $countResults === $chunkSize - 1 && !empty($cursor))) {
+                if ($countResults < $chunkSize && !($hasAncestor && $countResults === $chunkSize - 1 && !empty($cursor) && $cursor !== $previousCursor)) {
                     return;
                 }
             }

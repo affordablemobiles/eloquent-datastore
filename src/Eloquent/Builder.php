@@ -190,7 +190,7 @@ class Builder extends EloquentBuilder
 
     public function find($id, $columns = ['*'])
     {
-        if (null === $id) {
+        if (null === $id || '' === $id || false === $id) {
             return null;
         }
 
@@ -242,6 +242,10 @@ class Builder extends EloquentBuilder
 
     public function lookup($key, $columns = ['*'])
     {
+        if (null === $key || '' === $key || false === $key) {
+            return null;
+        }
+
         if (empty($columns)) {
             $columns = ['*'];
         }
@@ -251,6 +255,15 @@ class Builder extends EloquentBuilder
         );
 
         if (\is_array($key)) {
+            $key = array_values(array_filter(
+                $key,
+                static fn ($id) => null !== $id && '' !== $id && false !== $id
+            ));
+
+            if (empty($key)) {
+                return $this->model->newCollection();
+            }
+
             $key = array_map(fn ($id) => $id instanceof Key ? $id : $this->model->getKey($id), $key);
 
             $results = $this->query->lookup($key, $translatedColumns);
@@ -318,6 +331,16 @@ class Builder extends EloquentBuilder
      */
     public function where($column, $operator = null, $value = null, $boolean = 'and')
     {
+        if ($column instanceof \Closure && null === $operator) {
+            if ('or' === strtolower($boolean)) {
+                throw new \LogicException('Datastore does not support nested OR WHERE clauses.');
+            }
+
+            $column($this);
+
+            return $this;
+        }
+
         // Get the model's primary key name (e.g., 'id' or 'uuid')
         $keyName = $this->model->getKeyName();
 
@@ -423,6 +446,12 @@ class Builder extends EloquentBuilder
             }
 
             $id = head($id);
+        }
+
+        if (null === $id || '' === $id || false === $id) {
+            $this->query->where('__key__', '=', null, $boolean);
+
+            return $this;
         }
 
         $key = $this->model->getKey($id);

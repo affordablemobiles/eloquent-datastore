@@ -36,6 +36,14 @@ trait QueriesDatastore
         $wrappedColumns         = Arr::wrap($columns);
         $this->lastQueryColumns = $this->columns ?? $wrappedColumns;
 
+        if (null === $key) {
+            return null;
+        }
+
+        if (\is_array($key) && empty($key)) {
+            return [];
+        }
+
         return $this->onceWithColumns($wrappedColumns, function () use ($key) {
             if (\in_array('*', $this->columns, true)) {
                 $this->columns = [];
@@ -153,6 +161,12 @@ trait QueriesDatastore
                     }
 
                     if ('Basic' === $filter['type']) {
+                        if ('__key__' === $filter['column'] && null === $filter['value']) {
+                            $this->endCursor = null;
+
+                            return new Collection();
+                        }
+
                         $operator = match (strtoupper((string) $filter['operator'])) {
                             'EQUAL'                 => Query::OP_EQUALS,
                             'LESS_THAN'             => Query::OP_LESS_THAN,
@@ -247,6 +261,10 @@ trait QueriesDatastore
     {
         if (null === $key) {
             $keys = $this->keys()->get()->pluck('__key__')->toArray();
+
+            if (empty($keys)) {
+                return 0;
+            }
         } else {
             if (\is_array($key) && empty($key)) {
                 return 0;

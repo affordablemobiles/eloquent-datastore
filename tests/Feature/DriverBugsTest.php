@@ -312,6 +312,18 @@ final class DriverBugsTest extends TestCase
         self::assertNotNull($tupleFound);
         self::assertSame('abc-123', $tupleFound->uuid);
 
+        $closureFound = UuidUser::where(static function ($q): void {
+            $q->where('uuid', 'abc-123');
+        })->first();
+        self::assertNotNull($closureFound);
+        self::assertSame('abc-123', $closureFound->uuid);
+
+        self::assertCount(0, UuidUser::whereKey([])->get());
+        self::assertCount(0, UuidUser::whereKey(null)->get());
+        self::assertNull(UuidUser::find(''));
+        self::assertNull(UuidUser::find(false));
+        self::assertCount(1, UuidUser::findMany(['abc-123', null, '']));
+
         self::assertCount(0, UuidUser::whereKey('abc-123')->offset(1)->get());
         self::assertCount(0, UuidUser::whereKey('abc-123')->limit(0)->get());
 
@@ -337,7 +349,7 @@ final class DriverBugsTest extends TestCase
         self::assertSame(['item1'], $fullAfterPartial->items_list);
     }
 
-    public function testCollectionSaveSkipsCancelledEventsWithoutFiringCreated(): void
+    public function testCollectionSaveSkipsCancelledEventsWithoutFiringCreatedAndSyncsOriginal(): void
     {
         $createdFired = false;
 
@@ -361,6 +373,7 @@ final class DriverBugsTest extends TestCase
             self::assertFalse($cancelled->exists);
             self::assertFalse($createdFired);
             self::assertTrue($valid->exists);
+            self::assertFalse($valid->isDirty());
         } finally {
             Event::forget('eloquent.creating: '.Order::class);
             Event::forget('eloquent.created: '.Order::class);
