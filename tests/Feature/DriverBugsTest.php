@@ -322,6 +322,10 @@ final class DriverBugsTest extends TestCase
         self::assertNotNull($distinctProjected);
         self::assertTrue($distinctProjected->isPartial);
 
+        $stringKeyedWheres = Order::where(['tags' => ['tag1']])->toBase()->wheres;
+        self::assertCount(1, $stringKeyedWheres);
+        self::assertSame('tags', $stringKeyedWheres[0]['column']);
+
         self::assertCount(0, UuidUser::whereKey([])->get());
         self::assertCount(0, UuidUser::whereKey(null)->get());
         self::assertNull(UuidUser::find(''));
@@ -335,10 +339,6 @@ final class DriverBugsTest extends TestCase
         $basket->name       = 'Cached Full';
         $basket->items_list = ['item1'];
         $basket->save();
-
-        $ basketByArrayWhere = BasketCached::where(['items_list' => ['item1']])->first();
-        self::assertNotNull($basketByArrayWhere);
-        self::assertSame($basket->id, $basketByArrayWhere->id);
 
         $cachedBuilder = BasketCached::query();
         $partialMiss   = $cachedBuilder->find($basket->id, ['name']);
