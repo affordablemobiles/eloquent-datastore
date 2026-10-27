@@ -48,6 +48,10 @@ class Collection extends BaseCollection
         // Remove any empty entries (not dirty)...
         $rEntities = array_values(array_filter($entities));
 
+        if (empty($rEntities)) {
+            return true;
+        }
+
         $resultKeys = $model->newQueryWithoutScopes()->_upsert(
             array_map(static fn ($entity) => $entity['attributes'], $rEntities),
             array_map(static fn ($entity) => $entity['key'], $rEntities),
@@ -61,6 +65,10 @@ class Collection extends BaseCollection
         //  in the query might not match our source collection (shorter array length),
         //  as we're only inserting ones that are dirty.
         $this->map(static function ($entity, $index) use (&$upsertedIndex, $entities, $resultKeys): void {
+            if (false === $entities[$index]) {
+                return;
+            }
+
             $key = null;
 
             if (!empty($entities[$index])) {

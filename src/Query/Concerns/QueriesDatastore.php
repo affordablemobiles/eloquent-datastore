@@ -8,7 +8,7 @@ use AffordableMobiles\EloquentDatastore\Client\DatastoreClient;
 use AffordableMobiles\EloquentDatastore\Collection;
 use Google\Cloud\Core\ExponentialBackoff;
 use Google\Cloud\Datastore\Key;
-use Google\Cloud\Datastore\Query\Query;
+use Google\Cloud\Datastore\\Query\Query;
 use Google\Cloud\Datastore\V1\PropertyMask;
 use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Database\Query\Builder as BaseBuilder;
@@ -1058,6 +1058,12 @@ trait QueriesDatastore
         foreach ($values as $key => $value) {
             if (!\is_int($key) || !\is_array($value)) {
                 return false;
+            }
+
+            foreach (array_keys($value) as $attributeKey) {
+                if (!\is_string($attributeKey)) {
+                    return false;
+                }
             }
         }
 

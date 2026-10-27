@@ -12,7 +12,9 @@ use AffordableMobiles\EloquentDatastore\Tests\TestModels\Post;
 use AffordableMobiles\EloquentDatastore\Tests\TestModels\User;
 use AffordableMobiles\EloquentDatastore\Tests\TestModels\UuidUser;
 use Google\Cloud\Datastore\Key;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 
 /**
  * Tests for specific bugs we have fixed in the driver.
@@ -283,5 +285,85 @@ final class DriverBugsTest extends TestCase
             $chunkCount += $rows->count();
         });
         self::assertSame(3, $chunkCount);
+    }
+
+    public function testModernAttributeGetterInPluckAndCachedPartialReuseAndWhereTuples(): void
+    {
+        $model = new class extends UuidUser {
+            protected $table = 'uuid_users';
+
+            protected function name(): Attribute
+            {
+                return Attribute::make(
+                    get: static fn (?string $value) => null !== $value ? strtoupper($value) : null,
+                );
+            }
+        };
+
+        $instance       = $model->newInstance();
+        $instance->uuid = 'abc-123';
+        $instance->name = 'alice';
+        $instance->save();
+
+        $plucked = $model->newQuery()->pluck('name', 'uuid');
+        self::assertSame('ALICE', $plucked['abc-123']);
+
+        $tupleFound = UuidUser::where([['uuid', '=', 'abc-123']])->first();
+        self::assertNotNull($tupleFound);
+        self::assertSame('abc-123', $tupleFound->uuid);
+
+        self::assertCount(0, UuidUser::whereKey('abc-123')->offset(1)->get());
+        self::assertCount(0, UuidUser::whereKey('abc-123')->limit(0)->get());
+
+        $basket             = new BasketCached();
+        $basket->name       = 'Cached Full';
+        $basket->items_list = ['item1'];
+        $basket->save();
+
+        $cachedBuilder = BasketCached::query();
+        $partialMiss   = $cachedBuilder->find($basket->id, ['name']);
+        self::assertNotNull($partialMiss);
+        self::assertTrue($partialMiss->isPartial);
+
+        // Cache hit on a fresh builder must still mark the projected model as partial
+        $partialHit = BasketCached::find($basket->id, ['name']);
+        self::assertNotNull($partialHit);
+        self::assertTrue($partialHit->isPartial);
+
+        // Reusing the cached builder without columns must restore full-load semantics
+        $fullAfterPartial = $cachedBuilder->find($basket->id);
+        self::assertNotNull($fullAfterPartial);
+        self::assertFalse($fullAfterPartial->isPartial);
+        self::assertSame(['item1'], $fullAfterPartial->items_list);
+    }
+
+    public function testCollectionSaveSkipsCancelledEvents withoutFiringCreated(): void
+    {
+        $createdFired = false;
+
+        Event::listen('eloquent.creating: '.Order::class, static fn (Order $order) => 'cancel' !== $order->status);
+        Event::listen('eloquent.created: '.Order::class, static function (Order $order) use (&$createdFired): void {
+            if ('cancel' === $order->status) {
+                $createdFired = true;
+            }
+        });
+
+        try {
+            $cancelled         = new Order();
+            $cancelled->status = 'cancel';
+
+            $valid         = new Order();
+            $valid->status = 'ok';
+
+            $collection = new \AffordableMobiles\EloquentDatastore\Eloquent\Collection([$cancelled, $valid]);
+            $collection->save();
+
+            self::assertFalse($cancelled->exists);
+            self::assertFalse($createdFired);
+            self::assertTrue($valid->exists);
+        } finally {
+            Event::forget('eloquent.creating: '.Order::class);
+            Event::forget('eloquent.created: '.Order::class);
+        }
     }
 }

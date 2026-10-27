@@ -35,20 +35,28 @@ trait QueryCacheModule
      */
     public function getFromQueryCache(string $method = 'get', array $columns = ['*'], Key|string|null $id = null)
     {
+        $originalColumns = $this->columns;
+
         if (null === $this->columns) {
             $this->columns = $columns;
         }
 
-        $key      = $this->getCacheKey($method, $id);
-        $cache    = $this->getCache();
-        $callback = $this->getQueryCacheCallback($method, $columns, $id);
-        $time     = $this->getCacheFor();
+        $this->lastQueryColumns = $this->columns;
 
-        if ($time instanceof \DateTimeInterface || (is_numeric($time) && $time > 0)) {
-            return $cache->remember($key, $time, $callback);
+        try {
+            $key      = $this->getCacheKey($method, $id);
+            $cache    = $this->getCache();
+            $callback = $this->getQueryCacheCallback($method, $this->columns, $id);
+            $time     = $this->getCacheFor();
+
+            if ($time instanceof \DateTimeInterface || (is_numeric($time) && $time > 0)) {
+                return $cache->remember($key, $time, $callback);
+            }
+
+            return $cache->rememberForever($key, $callback);
+        } finally {
+            $this->columns = $originalColumns;
         }
-
-        return $cache->rememberForever($key, $callback);
     }
 
     /**
@@ -105,20 +113,26 @@ trait QueryCacheModule
      */
     public function recacheFindQuery(Key $id, array $attributes)
     {
+        $originalColumns = $this->columns;
+
         if (null === $this->columns) {
             $this->columns = ['*'];
         }
 
-        $key      = $this->getCacheKey('find', $id);
-        $cache    = $this->getCache();
-        $callback = static fn () => $attributes;
-        $time     = $this->getCacheFor();
+        try {
+            $key      = $this->getCacheKey('find', $id);
+            $cache    = $this->getCache();
+            $callback = static fn () => $attributes;
+            $time     = $this->getCacheFor();
 
-        if ($time instanceof \DateTimeInterface || (is_numeric($time) && $time > 0)) {
-            return $cache->remember($key, $time, $callback);
+            if ($time instanceof \DateTimeInterface || (is_numeric($time) && $time > 0)) {
+                return $cache->remember($key, $time, $callback);
+            }
+
+            return $cache->rememberForever($key, $callback);
+        } finally {
+            $this->columns = $originalColumns;
         }
-
-        return $cache->rememberForever($key, $callback);
     }
 
     /**

@@ -84,8 +84,8 @@ abstract class Model extends BaseModel
             'id' !== $keyName
             && ($this->isFillable('id')
              || $this->hasCast('id')
-             || $this->hasGetMutator('id')
-             || $this->hasSetMutator('id'))
+             || $this->hasAnyGetMutator('id')
+             || $this->hasAnySetMutator('id'))
         ) {
             throw new \LogicException(
                 'The Eloquent Datastore driver uses a hardcoded "id" field for primary key remapping. '

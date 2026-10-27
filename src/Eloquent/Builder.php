@@ -110,8 +110,10 @@ class Builder extends EloquentBuilder
             1            === \count($wheres)
             && 'Basic'   === $wheres[0]['type']
             && '__key__' === $wheres[0]['column']
-            && '='       === $wheres[0]['operator']
+            && \in_array(strtoupper((string) $wheres[0]['operator']), ['=', 'EQUAL'], true)
             && $wheres[0]['value'] instanceof Key
+            && null === $builder->getQuery()->offset
+            && (null === $builder->getQuery()->limit || $builder->getQuery()->limit >= 1)
         ) {
             $ancestor = $builder->getQuery()->getAncestor();
             $key      = $wheres[0]['value'];
@@ -174,7 +176,7 @@ class Builder extends EloquentBuilder
         $results = $this->toBase()->pluck($translatedColumn, $translatedKey);
 
         if (
-            !$this->model->hasGetMutator($column)
+            !$this->model->hasAnyGetMutator($column)
             && !$this->model->hasCast($column)
             && !\in_array($column, $this->model->getDates(), true)
         ) {
@@ -196,8 +198,7 @@ class Builder extends EloquentBuilder
             \is_array($columns) ? $columns : [$columns]
         );
 
-        $key = $this->model->getKey($id);
-
+        $key = $this->model->getKey($id);\n
         $result = $this->query->cacheTags([
             $this->model->getCacheTagForFind($key),
         ])->find(
@@ -319,14 +320,28 @@ class Builder extends EloquentBuilder
         // Get the model's primary key name (e.g., 'id' or 'uuid')
         $keyName = $this->model->getKeyName();
 
-        // Case 1: where(['uuid' => '123', 'name' => 'John'])
+        // Case 1: where(['uuid' => '123', 'name' => 'John']) or where([['uuid', '>', '123']])
         if (\is_array($column)) {
             foreach ($column as $key => $val) {
-                if ($key === $keyName) {
+                if ($key === $keyName || '__key__' === $key) {
                     // Remap this part of the array query
                     $this->whereKey($val, $boolean);
-                    unset($column[$keyName]);
+                    unset($column[$key]);
+                } elseif (\is_array($val)) {
+                    $tupleValues = array_values($val);
+                    if (2 === \count($tupleValues)) {
+                        $this->where($tupleValues[0], '=', $tupleValues[1], $boolean);
+                    } elseif (3 === \count($tupleValues)) {
+                        $this->where($tupleValues[0], $tupleValues[1], $tupleValues[2], $boolean);
+                    } elseif (\count($tupleValues) >= 4) {
+                        $this->where($tupleValues[0], $tupleValues[1], $tupleValues[2], $tupleValues[3]);
+                    }
+                    unset($column[$key]);
                 }
+            }
+
+            if (empty($column)) {
+                return $this;
             }
 
             // Let the parent handle the rest of the array (e.g., 'name' => 'John')
