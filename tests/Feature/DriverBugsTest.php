@@ -337,7 +337,7 @@ final class DriverBugsTest extends TestCase
         self::assertSame(['item1'], $fullAfterPartial->items_list);
     }
 
-    public function testCollectionSaveSkipsCancelledEvents withoutFiringCreated(): void
+    public function testCollectionSaveSkipsCancelledEventsWithoutFiringCreated(): void
     {
         $createdFired = false;
 

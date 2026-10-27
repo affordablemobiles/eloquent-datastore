@@ -198,7 +198,8 @@ class Builder extends EloquentBuilder
             \is_array($columns) ? $columns : [$columns]
         );
 
-        $key = $this->model->getKey($id);\n
+        $key = $this->model->getKey($id);
+
         $result = $this->query->cacheTags([
             $this->model->getCacheTagForFind($key),
         ])->find(

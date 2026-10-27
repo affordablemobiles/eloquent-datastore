@@ -8,7 +8,7 @@ use AffordableMobiles\EloquentDatastore\Client\DatastoreClient;
 use AffordableMobiles\EloquentDatastore\Collection;
 use Google\Cloud\Core\ExponentialBackoff;
 use Google\Cloud\Datastore\Key;
-use Google\Cloud\Datastore\\Query\Query;
+use Google\Cloud\Datastore\Query\Query;
 use Google\Cloud\Datastore\V1\PropertyMask;
 use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Database\Query\Builder as BaseBuilder;
