@@ -6,6 +6,7 @@ namespace AffordableMobiles\EloquentDatastore\Relations;
 
 use AffordableMobiles\EloquentDatastore\Eloquent\Model;
 use AffordableMobiles\EloquentDatastore\Query\Processor;
+use Google\Cloud\Datastore\Key;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -26,6 +27,22 @@ class BelongsToAncestor extends Relation
         }
 
         return $this->query->get($columns);
+    }
+
+    /**
+     * Execute the query and get the first result.
+     *
+     * @param array $columns
+     *
+     * @return null|\Illuminate\Database\Eloquent\Model
+     */
+    public function first($columns = ['*'])
+    {
+        if (null === $this->query) {
+            return null;
+        }
+
+        return $this->query->first($columns);
     }
 
     /**
@@ -187,7 +204,7 @@ class BelongsToAncestor extends Relation
     public function addConstraints(): void
     {
         if (static::$constraints) {
-            $key = Processor::getParentKey($this->parent->getKey());
+            $key = $this->getParentKey();
             if (null !== $key) {
                 $query = $this->getRelationQuery();
 
@@ -207,13 +224,21 @@ class BelongsToAncestor extends Relation
     }
 
     /**
+     * Get the parent ancestor key from the child model's key path.
+     */
+    public function getParentKey(): ?Key
+    {
+        return Processor::getParentKey($this->parent->getKey());
+    }
+
+    /**
      * Get the results of the relationship.
      *
      * @return mixed
      */
     public function getResults()
     {
-        if (null === $this->getParentKey()) {
+        if (null === $this->query || null === $this->getParentKey()) {
             return null;
         }
 
@@ -240,8 +265,7 @@ class BelongsToAncestor extends Relation
     public function initRelation(array $models, $relation)
     {
         foreach ($models as $model) {
-            $model->setRelation($relation, null);
-        }
+            $model->setRelation($relation, null);\n        }
 
         return $models;
     }

@@ -49,6 +49,9 @@ final class DriverBugsTest extends TestCase
         $result        = Cursor::fromEncoded($invalidCursor);
         self::assertNull($result);
 
+        // Non-base64 alphabet characters where base64_decode(..., true) returns false
+        self::assertNull(Cursor::fromEncoded('invalid!base64@cursor#string$'));
+
         // A valid base64 string, but invalid JSON
         $invalidJsonCursor = base64_encode('{invalid-json:}');
         $result            = Cursor::fromEncoded($invalidJsonCursor);
@@ -264,6 +267,14 @@ final class DriverBugsTest extends TestCase
         $saved = $user->posts()->saveMany($generator);
         self::assertCount(2, $saved);
 
+        $firstPost = $saved->first();
+        self::assertNotNull($firstPost->user);
+        self::assertSame($user->id, $firstPost->user->id);
+
+        $orphanPost = Post::create(['title' => 'Orphan Post']);
+        self::assertNull($orphanPost->user);
+        self::assertNull($orphanPost->user()->first());
+
         $projectedPost = $user->posts()->get(['title'])->first();
         self::assertTrue($projectedPost->isPartial);
 
@@ -271,6 +282,6 @@ final class DriverBugsTest extends TestCase
         DB::connection('datastore')->table('posts')->chunk(10, static function ($rows) use (&$chunkCount): void {
             $chunkCount += $rows->count();
         });
-        self::assertSame(2, $chunkCount);
+        self::assertSame(3, $chunkCount);
     }
 }

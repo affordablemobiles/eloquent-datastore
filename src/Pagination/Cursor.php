@@ -114,13 +114,19 @@ class Cursor implements Arrayable
             return null;
         }
 
-        $parameters = json_decode(base64_decode(str_replace(['-', '_'], ['+', '/'], $encodedString), true), true);
+        $decoded = base64_decode(str_replace(['-', '_'], ['+', '/'], $encodedString), true);
+
+        if (false === $decoded) {
+            return null;
+        }
+
+        $parameters = json_decode($decoded, true);
 
         if (JSON_ERROR_NONE !== json_last_error() || !\is_array($parameters) || !isset($parameters['_pointsToNextItems'])) {
             return null;
         }
 
-        $pointsToNextItems = $parameters['_pointsToNextItems'];
+        $pointsToNextItems = (bool) $parameters['_pointsToNextItems'];
 
         unset($parameters['_pointsToNextItems']);
 
