@@ -136,7 +136,14 @@ trait QueriesDatastore
                 }
                 $query->distinctOn($projectionColumns);
             } elseif (\is_array($this->distinct)) {
-                $query->distinctOn($this->distinct);
+                $distinctColumns = array_values(array_filter(
+                    $this->distinct,
+                    static fn ($col) => !\in_array($col, ['id', '_key', '_keys', '__key__', '__parent__'], true)
+                ));
+                if (empty($distinctColumns)) {
+                    throw new \LogicException('must specify columns for distinct query');
+                }
+                $query->distinctOn($distinctColumns);
             }
 
             if (\is_array($this->wheres) && \count($this->wheres)) {
@@ -381,7 +388,13 @@ trait QueriesDatastore
 
         if (!$this->isBatchValuesArray($values)) {
             $values = [$values];
+            $keys   = array_values($keys);
         } else {
+            if (!empty(array_diff_key($values, $keys))) {
+                $keys   = array_values($keys);
+                $values = array_values($values);
+            }
+
             foreach ($values as $skey => $svalue) {
                 ksort($svalue);
                 $values[$skey] = $svalue;
