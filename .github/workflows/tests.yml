@@ -11,6 +11,30 @@ on:
       - master
 
 jobs:
+  php-cs-fixer:
+    name: Run PHP-CS-Fixer
+    runs-on: ubuntu-latest
+
+    container:
+      image: europe-west1-docker.pkg.dev/serverless-runtimes/google-22-full/runtimes/php83:latest
+      options: --user root
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Install Composer
+        run: |
+          curl -sS https://getcomposer.org/installer -o composer-setup.php
+          php composer-setup.php --install-dir=/usr/local/bin --filename=composer
+          rm composer-setup.php
+
+      - name: Install Composer Dependencies
+        run: composer install --no-progress --prefer-dist --optimize-autoloader
+
+      - name: Run PHP-CS-Fixer
+        run: php -n ./vendor/bin/php-cs-fixer fix -vvv --config=./.php-cs-fixer.php --dry-run --diff
+
   test:
     name: Run PHPUnit Test Suite
     runs-on: ubuntu-latest
