@@ -10,7 +10,7 @@ use Google\Cloud\Core\ExponentialBackoff;
 use Google\Cloud\Datastore\Key;
 use Google\Cloud\Datastore\Query\Query;
 use Google\Cloud\Datastore\V1\PropertyMask;
-use Illuminate\Contracts\Pagination\CursorPaginator;
+use Illuminate\Contracts\Pagination\\CursorPaginator;
 use Illuminate\Database\Query\Builder as BaseBuilder;
 use Illuminate\Pagination\Cursor;
 use Illuminate\Support\Arr;
@@ -197,7 +197,11 @@ trait QueriesDatastore
                             'GREATER_THAN_OR_EQUAL' => Query::OP_GREATER_THAN_OR_EQUAL,
                             default                 => $filter['operator'],
                         };
-                        $query->filter($filter['column'], $operator, $filter['value']);
+                        $query->filter(
+                            $filter['column'],
+                            $operator,
+                            $this->normalizeDatastoreValue($filter['value'])
+                        );
                     } else {
                         throw new \LogicException('Filter type "'.$filter['type'].'" not implemented');
                     }
@@ -363,7 +367,7 @@ trait QueriesDatastore
                 $key = $this->getKey(null);
             }
 
-            $entities[] = $this->getClient()->entity($key, $value, $options);
+            $entities[] = $this->getClient()->entity($key, $this->normalizeDatastoreValue($value), $options);
         }
 
         $logQuery    = 'datastore:insertBatch';
@@ -407,7 +411,7 @@ trait QueriesDatastore
             $key = $this->getKey(null);
         }
 
-        $entity = $this->getClient()->entity($key, $values, $options);
+        $entity = $this->getClient()->entity($key, $this->normalizeDatastoreValue($values), $options);
 
         $logQuery    = 'datastore:insert';
         $logBindings = [
@@ -465,7 +469,7 @@ trait QueriesDatastore
             $key = $keys[$index] ?? null;
 
             if ($key instanceof Key) {
-                $entities[] = $this->getClient()->entity($key, $value, $options);
+                $entities[] = $this->getClient()->entity($key, $this->normalizeDatastoreValue($value), $options);
             } else {
                 throw new \LogicException('invalid key');
             }
@@ -510,7 +514,9 @@ trait QueriesDatastore
      */
     public function exists()
     {
-        return $this->clone()->keysOnly()->take(1)->get('*')->count() > 0;
+        $limit = $this->ancestor instanceof Key ? 2 : 1;
+
+        return $this->clone()->keysOnly()->take($limit)->get('*')->count() > 0;
     }
 
     /**
@@ -1095,6 +1101,29 @@ trait QueriesDatastore
     protected function createSub($query)
     {
         throw new \LogicException('Not Implemented');
+    }
+
+    /**
+     * Normalize values before passing them to Google Cloud Datastore.
+     * Unwraps PHP BackedEnum and UnitEnum instances recursively.
+     */
+    protected function normalizeDatastoreValue(mixed $value): mixed
+    {
+        if ($value instanceof \BackedEnum) {
+            return $value->value;
+        }
+
+        if ($value instanceof \UnitEnum) {
+            return $value->name;
+        }
+
+        if (\is_array($value)) {
+            foreach ($value as $k => $v) {
+                $value[$k] = $this->normalizeDatastoreValue($v);
+            }
+        }
+
+        return $value;
     }
 
     /**

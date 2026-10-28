@@ -8,9 +8,11 @@ use AffordableMobiles\EloquentDatastore\Pagination\Cursor;
 use AffordableMobiles\EloquentDatastore\Tests\TestCase;
 use AffordableMobiles\EloquentDatastore\Tests\TestModels\BasketCached;
 use AffordableMobiles\EloquentDatastore\Tests\TestModels\Order;
+use AffordableMobiles\EloquentDatastore\Tests\TestModels\OrderStatus;
 use AffordableMobiles\EloquentDatastore\Tests\TestModels\Post;
 use AffordableMobiles\EloquentDatastore\Tests\TestModels\User;
 use AffordableMobiles\EloquentDatastore\Tests\TestModels\UuidUser;
+use Carbon\Carbon;
 use Google\Cloud\Datastore\Key;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Support\Facades\DB;
@@ -386,5 +388,225 @@ final class DriverBugsTest extends TestCase
             Event::forget('eloquent.creating: '.Order::class);
             Event::forget('eloquent.created: '.Order::class);
         }
+    }
+
+    public function testExcludeFromIndexesAllowsLargePayloadsOnModelAndBuilderInsert(): void
+    {
+        $model = new class extends Order {
+            protected $table              = 'orders';
+            protected $excludeFromIndexes = ['notes', 'payload'];
+            protected $casts              = [
+                'expire_at' => 'datetime',
+            ];
+        };
+
+        // > 1,500 bytes would fail in Datastore if indexed
+        $largePayload = str_repeat('x', 2500);
+
+        $instance            = $model->newInstance();
+        $instance->status    = 'processing';
+        $instance->notes     = $largePayload;
+        $instance->expire_at = Carbon::now()->addDays(30);
+        $instance->save();
+
+        $raw = DB::connection('datastore')->table('orders')->find($instance->getKey());
+        self::assertArrayNotHasKey('excludeFromIndexes', $raw);
+        self::assertSame($largePayload, $raw['notes']);
+
+        $found = $model->newQuery()->find($instance->id);
+        self::assertNotNull($found);
+        self::assertSame($largePayload, $found->notes);
+        self::assertInstanceOf(\DateTimeInterface::class, $found->expire_at);
+
+        // Eloquent\Builder::insert() must also forward model getQueryOptions() by default
+        $builderInserted = $model->newQuery()->insert([
+            'status'  => 'queued',
+            'payload' => $largePayload,
+        ]);
+        self::assertTrue($builderInserted);
+        self::assertSame(2, $model->newQuery()->count());
+    }
+
+    public function testCreatingEventPopulatesExpireAtAndDateTimeEquivalencePreventsFalseDirty(): void
+    {
+        $model = new class extends Order {
+            protected $table = 'orders';
+            protected $casts = [
+                'expire_at' => 'datetime',
+            ];
+        };
+
+        Event::listen('eloquent.creating: '.$model::class, static function ($order): void {
+            if (empty($order->expire_at)) {
+                $order->expire_at = Carbon::now()->addYear();
+            }
+        });
+
+        try {
+            $single         = $model->newInstance();
+            $single->status = 'single';
+            $single->save();
+
+            self::assertNotNull($single->expire_at);
+            self::assertFalse($single->isDirty());
+
+            // Re-assigning the exact same timestamp as a new Carbon instance must not mark the model dirty
+            $single->expire_at = Carbon::instance($single->expire_at);
+            self::assertFalse($single->isDirty());
+
+            $loaded = $model->newQuery()->find($single->id);
+            self::assertNotNull($loaded);
+            self::assertNotNull($loaded->expire_at);
+            self::assertFalse($loaded->isDirty());
+
+            $loaded->expire_at = Carbon::instance($loaded->expire_at);
+            self::assertFalse($loaded->isDirty());
+
+            $bulkOne         = $model->newInstance();
+            $bulkOne->status = 'bulk-1';
+
+            $bulkTwo         = $model->newInstance();
+            $bulkTwo->status = 'bulk-2';
+
+            $collection = new \AffordableMobiles\EloquentDatastore\Eloquent\Collection([$bulkOne, $bulkTwo]);
+            $collection->save();
+
+            self::assertNotNull($model->newQuery()->find($bulkOne->id)->expire_at);
+            self::assertNotNull($model->newQuery()->find($bulkTwo->id)->expire_at);
+        } finally {
+            Event::forget('eloquent.creating: '.$model::class);
+        }
+    }
+
+    public function testAttributeMutatorsBackedEnumCastsAndEnumWhereFilters(): void
+    {
+        $model = new class extends Order {
+            protected $table    = 'orders';
+            protected $fillable = [
+                'status',
+                'shipping_address',
+                'metadata',
+            ];
+            protected $casts = [
+                'status'           => OrderStatus::class,
+                'shipping_address' => 'array',
+                'metadata'         => 'array',
+            ];
+
+            protected function shippingAddress(): Attribute
+            {
+                return Attribute::make(
+                    set: static fn (array $value) => json_encode([
+                        'line1'    => trim($value['line1'] ?? ''),
+                        'postcode' => strtoupper(trim($value['postcode'] ?? '')),
+                    ]),
+                );
+            }
+        };
+
+        $order                   = $model->newInstance();
+        $order->status           = OrderStatus::PENDING;
+        $order->shipping_address = ['line1' => ' 10 High St ', 'postcode' => ' sw1a 1aa '];
+        $order->metadata         = ['attempt' => 1];
+        $order->save();
+
+        // Querying where() with a BackedEnum instance directly must unwrap the enum value
+        $pendingOrders = $model->newQuery()->where('status', OrderStatus::PENDING)->get();
+        self::assertCount(1, $pendingOrders);
+
+        $loaded = $pendingOrders->first();
+        self::assertSame(OrderStatus::PENDING, $loaded->status);
+        self::assertSame(['line1' => '10 High St', 'postcode' => 'SW1A 1AA'], $loaded->shipping_address);
+
+        // Sequential state transitions on the same hydrated model instance
+        $loaded->status = OrderStatus::PROCESSING;
+        $loaded->save();
+        self::assertFalse($loaded->isDirty());
+
+        $loaded->status   = OrderStatus::COMPLETED;
+        $loaded->metadata = ['attempt' => 2, 'verified' => true];
+        $loaded->save();
+
+        $final = $model->newQuery()->find($order->id);
+        self::assertSame(OrderStatus::COMPLETED, $final->status);
+        self::assertSame(['attempt' => 2, 'verified' => true], $final->metadata);
+    }
+
+    public function testNativeNestedAssociativeArraysAndListsPersistAndUpdate(): void
+    {
+        $order = new Order();
+        $order->forceFill([
+            'recipient' => [
+                'first_name' => 'Jane',
+                'last_name'  => 'Doe',
+            ],
+            'line_items' => [
+                ['sku' => 'SKU-1', 'qty' => 2],
+                ['sku' => 'SKU-2', 'qty' => 1],
+            ],
+            'status' => 'pending',
+        ]);
+        $order->save();
+
+        $order->forceFill(['status' => 'dispatched'])->save();
+
+        $found = Order::find($order->id);
+        self::assertNotNull($found);
+        self::assertSame('dispatched', $found->status);
+        self::assertSame(['first_name' => 'Jane', 'last_name' => 'Doe'], $found->recipient);
+        self::assertCount(2, $found->line_items);
+        self::assertSame('SKU-1', $found->line_items[0]['sku']);
+    }
+
+    public function testDescendantFilteredExistsAndInPlaceChildUpdatePreservesAncestor(): void
+    {
+        $user = User::create(['name' => 'Parent']);
+
+        // Before any children exist, ancestor exclusion must ensure exists() is false
+        self::assertFalse($user->posts()->exists());
+        self::assertSame(0, $user->posts()->count());
+
+        $post = $user->posts()->create([
+            'title' => 'Step 1',
+        ]);
+
+        self::assertTrue($user->posts()->exists());
+        self::assertTrue($user->posts()->where('title', 'Step 1')->exists());
+        self::assertFalse($user->posts()->where('title', 'Step 2')->exists());
+
+        // Updating the descendant directly must keep its ancestor path intact
+        $post->update(['title' => 'Step 2']);
+
+        self::assertFalse($user->posts()->where('title', 'Step 1')->exists());
+        self::assertTrue($user->posts()->where('title', 'Step 2')->exists());
+        self::assertSame($user->id, $post->fresh()->user->id);
+    }
+
+    public function testNamedStringKeyWithDefaultIdPrimaryKeyName(): void
+    {
+        $model = new class extends Order {
+            public $incrementing = false;
+            protected $keyType   = 'string';
+            protected $table     = 'orders';
+            protected $fillable  = ['id', 'status'];
+        };
+
+        $created = $model->newQuery()->create([
+            'id'     => 'custom-string-key-01',
+            'status' => 'active',
+        ]);
+
+        self::assertSame('custom-string-key-01', $created->id);
+
+        $found = $model->newQuery()->find('custom-string-key-01');
+        self::assertNotNull($found);
+        self::assertSame('active', $found->status);
+
+        $found->status = 'archived';
+        $found->save();
+        self::assertSame('archived', $model->newQuery()->find('custom-string-key-01')->status);
+
+        $this->expectException(\LogicException::class);
+        $found->id = 'cannot-mutate-key';
     }
 }

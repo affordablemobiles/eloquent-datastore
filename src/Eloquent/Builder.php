@@ -236,8 +236,30 @@ class Builder extends EloquentBuilder
         return $this->lookup($ids, $columns);
     }
 
+    public function insert(array $values, $options = [])
+    {
+        if (empty($options) && \method_exists($this->model, 'getQueryOptions')) {
+            $options = $this->model->getQueryOptions();
+        }
+
+        return $this->query->insert($values, $options);
+    }
+
+    public function insertGetId(array $values, $sequence = null, $options = [])
+    {
+        if (empty($options) && \method_exists($this->model, 'getQueryOptions')) {
+            $options = $this->model->getQueryOptions();
+        }
+
+        return $this->query->insertGetId($values, $sequence, $options);
+    }
+
     public function _upsert(array $values, $keys, $options = [])
     {
+        if (empty($options) && \method_exists($this->model, 'getQueryOptions')) {
+            $options = $this->model->getQueryOptions();
+        }
+
         return $this->query->_upsert($values, $keys, $options);
     }
 

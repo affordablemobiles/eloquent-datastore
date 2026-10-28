@@ -217,8 +217,7 @@ abstract class Model extends BaseModel
 
         if (0 === \count($ids)) {
             return 0;
-        }
-
+        }\n
         $count  = 0;
         $models = (new static())->newQuery()->findMany($ids);
 
@@ -237,6 +236,52 @@ abstract class Model extends BaseModel
     public function fromDateTime($value): ?\DateTimeInterface
     {
         return empty($value) ? null : $this->asDateTime($value);
+    }
+
+    /**
+     * Determine if the new and old values for a given key are equivalent.
+     *
+     * Overridden because fromDateTime() returns DateTimeInterface objects rather than
+     * formatted strings, so strict identity (===) on two Carbon instances in parent
+     * would evaluate to false even when representing the exact same timestamp.
+     *
+     * @param string $key
+     *
+     * @return bool
+     */
+    public function originalIsEquivalent($key)
+    {
+        if (!\array_key_exists($key, $this->original)) {
+            return false;
+        }
+
+        $attribute = $this->attributes[$key] ?? null;
+        $original  = $this->original[$key]   ?? null;
+
+        if ($attribute === $original) {
+            return true;
+        }
+
+        if (null === $attribute) {
+            return false;
+        }
+
+        if ($this->isDateAttribute($key) || $this->isDateCastableWithCustomFormat($key)) {
+            if (null === $original) {
+                return false;
+            }
+
+            $attributeDate = $this->fromDateTime($attribute);
+            $originalDate  = $this->fromDateTime($original);
+
+            if ($attributeDate instanceof \DateTimeInterface && $originalDate instanceof \DateTimeInterface) {
+                return $attributeDate->format('U.u') === $originalDate->format('U.u');
+            }
+
+            return $attributeDate === $originalDate;
+        }
+
+        return parent::originalIsEquivalent($key);
     }
 
     /**
@@ -717,6 +762,8 @@ abstract class Model extends BaseModel
             $this->syncChanges();
 
             $this->fireModelEvent('updated', false);
+
+            $this->syncOriginal();
         }
 
         return true;
