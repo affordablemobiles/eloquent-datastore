@@ -12,7 +12,7 @@ use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\\Model;
 
 class Builder extends EloquentBuilder
 {
@@ -184,9 +184,7 @@ class Builder extends EloquentBuilder
             return $results;
         }
 
-        return $results->map(function ($value) use ($column) {
-            return $this->model->newFromBuilder([$column => $value])->{$column};
-        });
+        return $results->map(fn ($value) => $this->model->newFromBuilder([$column => $value])->{$column});
     }
 
     public function find($id, $columns = ['*'])
@@ -238,7 +236,7 @@ class Builder extends EloquentBuilder
 
     public function insert(array $values, $options = [])
     {
-        if (empty($options) && \method_exists($this->model, 'getQueryOptions')) {
+        if (empty($options) && method_exists($this->model, 'getQueryOptions')) {
             $options = $this->model->getQueryOptions();
         }
 
@@ -247,7 +245,7 @@ class Builder extends EloquentBuilder
 
     public function insertGetId(array $values, $sequence = null, $options = [])
     {
-        if (empty($options) && \method_exists($this->model, 'getQueryOptions')) {
+        if (empty($options) && method_exists($this->model, 'getQueryOptions')) {
             $options = $this->model->getQueryOptions();
         }
 
@@ -256,7 +254,7 @@ class Builder extends EloquentBuilder
 
     public function _upsert(array $values, $keys, $options = [])
     {
-        if (empty($options) && \method_exists($this->model, 'getQueryOptions')) {
+        if (empty($options) && method_exists($this->model, 'getQueryOptions')) {
             $options = $this->model->getQueryOptions();
         }
 
@@ -315,7 +313,7 @@ class Builder extends EloquentBuilder
      *
      * @return Model|static
      */
-    public function firstOrNew(array $attributes = [], \Closure|array $values = [])
+    public function firstOrNew(array $attributes = [], array|\Closure $values = [])
     {
         if (null !== ($instance = $this->where($attributes)->first())) {
             return $instance;
@@ -327,11 +325,11 @@ class Builder extends EloquentBuilder
     /**
      * Get the first record matching the attributes or create it.
      *
-     * @param (\Closure(): array)|array $values
+     * @param array|(\Closure(): array) $values
      *
      * @return Model|static
      */
-    public function firstOrCreate(array $attributes = [], \Closure|array $values = [])
+    public function firstOrCreate(array $attributes = [], array|\Closure $values = [])
     {
         if (null !== ($instance = $this->where($attributes)->first())) {
             return $instance;
@@ -537,8 +535,7 @@ class Builder extends EloquentBuilder
             }
 
             return $model;
-        }, $items));
-    }
+        }, $items));\n    }
 
     /**
      * Translates the dynamic $primaryKey alias (e.g., 'uuid') to the

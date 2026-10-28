@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace AffordableMobiles\EloquentDatastore\Eloquent;
 
-use AffordableMobiles\EloquentDatastore\Query\Builder as QueryBuilder;
 use Carbon\CarbonInterval;
 use Google\Cloud\Datastore\Key;
 use Illuminate\Database\Eloquent\Builder as BaseBuilder;
@@ -199,7 +198,7 @@ abstract class Model extends BaseModel
     }
 
     /**
-     * @param array|\Illuminate\Support\Collection|int|string $ids
+     * @param array|BaseCollection|int|string $ids
      *
      * @return int
      */

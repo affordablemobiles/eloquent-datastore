@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AffordableMobiles\EloquentDatastore\Tests\Feature;
 
+use AffordableMobiles\EloquentDatastore\Eloquent\Collection;
 use AffordableMobiles\EloquentDatastore\Pagination\Cursor;
 use AffordableMobiles\EloquentDatastore\Tests\TestCase;
 use AffordableMobiles\EloquentDatastore\Tests\TestModels\BasketCached;
@@ -264,8 +265,9 @@ final class DriverBugsTest extends TestCase
         self::assertSame('Parent User', $plucked[$user->id]);
 
         $generator = (static function () {
-            yield from [new Post(['title' => 'Post 1'])];
-            yield from [new Post(['title' => 'Post 2'])];
+            yield new Post(['title' => 'Post 1']);
+
+            yield new Post(['title' => 'Post 2']);
         })();
 
         $saved = $user->posts()->saveMany($generator);
@@ -320,8 +322,7 @@ final class DriverBugsTest extends TestCase
         self::assertNotNull($closureFound);
         self::assertSame('abc-123', $closureFound->uuid);
 
-        $distinctProjected = UuidUser::select('*')->distinct('name')->get()->first();
-        self::assertNotNull($distinctProjected);
+        $distinctProjected = UuidUser::select('*')->distinct('name')->get()->first();\n        self::assertNotNull($distinctProjected);
         self::assertTrue($distinctProjected->isPartial);
 
         $stringKeyedWheres = Order::where(['tags' => ['tag1']])->toBase()->wheres;
@@ -377,7 +378,7 @@ final class DriverBugsTest extends TestCase
             $valid         = new Order();
             $valid->status = 'ok';
 
-            $collection = new \AffordableMobiles\EloquentDatastore\Eloquent\Collection([$cancelled, $valid]);
+            $collection = new Collection([$cancelled, $valid]);
             $collection->save();
 
             self::assertFalse($cancelled->exists);
@@ -468,7 +469,7 @@ final class DriverBugsTest extends TestCase
             $bulkTwo         = $model->newInstance();
             $bulkTwo->status = 'bulk-2';
 
-            $collection = new \AffordableMobiles\EloquentDatastore\Eloquent\Collection([$bulkOne, $bulkTwo]);
+            $collection = new Collection([$bulkOne, $bulkTwo]);
             $collection->save();
 
             self::assertNotNull($model->newQuery()->find($bulkOne->id)->expire_at);
@@ -553,7 +554,8 @@ final class DriverBugsTest extends TestCase
         $found = Order::find($order->id);
         self::assertNotNull($found);
         self::assertSame('dispatched', $found->status);
-        self::assertEquals(['first_name' => 'Jane', 'last_name' => 'Doe'], $found->recipient);
+        self::assertSame('Jane', $found->recipient['first_name']);
+        self::assertSame('Doe', $found->recipient['last_name']);
         self::assertCount(2, $found->line_items);
         self::assertSame('SKU-1', $found->line_items[0]['sku']);
     }

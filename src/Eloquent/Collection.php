@@ -111,7 +111,7 @@ class Collection extends BaseCollection
 
         $tagsToFlush = [];
         $this->each(static function ($item) use (&$tagsToFlush): void {
-            if (\method_exists($item, 'getCacheTagsToInvalidateOnUpdate')) {
+            if (method_exists($item, 'getCacheTagsToInvalidateOnUpdate')) {
                 foreach ($item->getCacheTagsToInvalidateOnUpdate() as $tag) {
                     $tagsToFlush[(string) $tag] = true;
                 }

@@ -77,7 +77,7 @@ class DatastoreClient extends BaseDatastoreClient
 
         $keys = [];
 
-        foreach (\array_chunk(array_values($entities), 500) as $chunk) {
+        foreach (array_chunk(array_values($entities), 500) as $chunk) {
             $mutations = [];
 
             foreach ($chunk as $entity) {
@@ -181,7 +181,7 @@ class DatastoreClient extends BaseDatastoreClient
 
         $keys = [];
 
-        foreach (\array_chunk(array_values($entities), 500) as $chunk) {
+        foreach (array_chunk(array_values($entities), 500) as $chunk) {
             $result = (new ExponentialBackoff(6, [self::class, 'shouldRetry']))->execute(
                 fn () => parent::updateBatch($chunk, $options)
             );
@@ -276,7 +276,7 @@ class DatastoreClient extends BaseDatastoreClient
 
         $keys = [];
 
-        foreach (\array_chunk(array_values($entities), 500) as $chunk) {
+        foreach (array_chunk(array_values($entities), 500) as $chunk) {
             $mutations = [];
 
             foreach ($chunk as $entity) {

@@ -76,7 +76,7 @@ trait QueriesDatastore
                 if (\is_array($key)) {
                     $found = [];
 
-                    foreach (\array_chunk(array_values($key), 1000) as $chunk) {
+                    foreach (array_chunk(array_values($key), 1000) as $chunk) {
                         $result = (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
                             [$this->getClient(), 'lookupBatch'],
                             [$chunk, $clientOptions],
@@ -315,7 +315,7 @@ trait QueriesDatastore
         return $this->connection->runWithLogging($logQuery, $logBindings, function () use ($keys) {
             $lastResult = null;
 
-            foreach (\array_chunk(array_values($keys), 500) as $chunk) {
+            foreach (array_chunk(array_values($keys), 500) as $chunk) {
                 $lastResult = (new ExponentialBackoff(6, [DatastoreClient::class, 'shouldRetry']))->execute(
                     [$this->getClient(), 'deleteBatch'],
                     [$chunk]
@@ -546,532 +546,532 @@ trait QueriesDatastore
         return $this;
     }
 
-    public function selectSub($query, $as)
+    public function selectSub($query, $as): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function selectRaw($expression, array $bindings = [])
+    public function selectRaw($expression, array $bindings = []): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function fromSub($query, $as)
+    public function fromSub($query, $as): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function fromRaw($expression, $bindings = [])
+    public function fromRaw($expression, $bindings = []): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function join($table, $first, $operator = null, $second = null, $type = 'inner', $where = false)
+    public function join($table, $first, $operator = null, $second = null, $type = 'inner', $where = false): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function joinWhere($table, $first, $operator, $second, $type = 'inner')
+    public function joinWhere($table, $first, $operator, $second, $type = 'inner'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function joinSub($query, $as, $first, $operator = null, $second = null, $type = 'inner', $where = false)
+    public function joinSub($query, $as, $first, $operator = null, $second = null, $type = 'inner', $where = false): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function leftJoin($table, $first, $operator = null, $second = null)
+    public function leftJoin($table, $first, $operator = null, $second = null): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function leftJoinWhere($table, $first, $operator, $second)
+    public function leftJoinWhere($table, $first, $operator, $second): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function leftJoinSub($query, $as, $first, $operator = null, $second = null)
+    public function leftJoinSub($query, $as, $first, $operator = null, $second = null): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function rightJoin($table, $first, $operator = null, $second = null)
+    public function rightJoin($table, $first, $operator = null, $second = null): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function rightJoinWhere($table, $first, $operator, $second)
+    public function rightJoinWhere($table, $first, $operator, $second): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function rightJoinSub($query, $as, $first, $operator = null, $second = null)
+    public function rightJoinSub($query, $as, $first, $operator = null, $second = null): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function crossJoin($table, $first = null, $operator = null, $second = null)
+    public function crossJoin($table, $first = null, $operator = null, $second = null): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function crossJoinSub($query, $as)
+    public function crossJoinSub($query, $as): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereRaw($sql, $bindings = [], $boolean = 'and')
+    public function whereRaw($sql, $bindings = [], $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereRaw($sql, $bindings = [])
+    public function orWhereRaw($sql, $bindings = []): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereIn($column, $values, $boolean = 'and', $not = false)
+    public function whereIn($column, $values, $boolean = 'and', $not = false): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereIn($column, $values)
+    public function orWhereIn($column, $values): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereNotIn($column, $values, $boolean = 'and')
+    public function whereNotIn($column, $values, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereNotIn($column, $values)
+    public function orWhereNotIn($column, $values): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereIntegerInRaw($column, $values, $boolean = 'and', $not = false)
+    public function whereIntegerInRaw($column, $values, $boolean = 'and', $not = false): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereIntegerInRaw($column, $values)
+    public function orWhereIntegerInRaw($column, $values): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereIntegerNotInRaw($column, $values, $boolean = 'and')
+    public function whereIntegerNotInRaw($column, $values, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereIntegerNotInRaw($column, $values)
+    public function orWhereIntegerNotInRaw($column, $values): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereNull($columns, $boolean = 'and', $not = false)
+    public function whereNull($columns, $boolean = 'and', $not = false): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereNull($column)
+    public function orWhereNull($column): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereNotNull($columns, $boolean = 'and')
+    public function whereNotNull($columns, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereBetween($column, iterable $values, $boolean = 'and', $not = false)
+    public function whereBetween($column, iterable $values, $boolean = 'and', $not = false): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereBetweenColumns($column, array $values, $boolean = 'and', $not = false)
+    public function whereBetweenColumns($column, array $values, $boolean = 'and', $not = false): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereBetween($column, iterable $values)
+    public function orWhereBetween($column, iterable $values): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereBetweenColumns($column, array $values)
+    public function orWhereBetweenColumns($column, array $values): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereNotBetween($column, iterable $values, $boolean = 'and')
+    public function whereNotBetween($column, iterable $values, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereNotBetweenColumns($column, array $values, $boolean = 'and')
+    public function whereNotBetweenColumns($column, array $values, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereNotBetween($column, iterable $values)
+    public function orWhereNotBetween($column, iterable $values): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereNotBetweenColumns($column, array $values)
+    public function orWhereNotBetweenColumns($column, array $values): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereNotNull($column)
+    public function orWhereNotNull($column): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereDate($column, $operator, $value = null, $boolean = 'and')
+    public function whereDate($column, $operator, $value = null, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereDate($column, $operator, $value = null)
+    public function orWhereDate($column, $operator, $value = null): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereTime($column, $operator, $value = null, $boolean = 'and')
+    public function whereTime($column, $operator, $value = null, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereTime($column, $operator, $value = null)
+    public function orWhereTime($column, $operator, $value = null): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereDay($column, $operator, $value = null, $boolean = 'and')
+    public function whereDay($column, $operator, $value = null, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereDay($column, $operator, $value = null)
+    public function orWhereDay($column, $operator, $value = null): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereMonth($column, $operator, $value = null, $boolean = 'and')
+    public function whereMonth($column, $operator, $value = null, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereMonth($column, $operator, $value = null)
+    public function orWhereMonth($column, $operator, $value = null): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereYear($column, $operator, $value = null, $boolean = 'and')
+    public function whereYear($column, $operator, $value = null, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereYear($column, $operator, $value = null)
+    public function orWhereYear($column, $operator, $value = null): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function forNestedWhere()
+    public function forNestedWhere(): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function addNestedWhereQuery($query, $boolean = 'and')
+    public function addNestedWhereQuery($query, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereExists($callback, $boolean = 'and', $not = false)
+    public function whereExists($callback, $boolean = 'and', $not = false): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereExists($callback, $not = false)
+    public function orWhereExists($callback, $not = false): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereNotExists($callback, $boolean = 'and')
+    public function whereNotExists($callback, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereNotExists($callback)
+    public function orWhereNotExists($callback): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function addWhereExistsQuery(BaseBuilder $query, $boolean = 'and', $not = false)
+    public function addWhereExistsQuery(BaseBuilder $query, $boolean = 'and', $not = false): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereRowValues($columns, $operator, $values, $boolean = 'and')
+    public function whereRowValues($columns, $operator, $values, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereRowValues($columns, $operator, $values)
+    public function orWhereRowValues($columns, $operator, $values): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereJsonContains($column, $value, $boolean = 'and', $not = false)
+    public function whereJsonContains($column, $value, $boolean = 'and', $not = false): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereJsonContains($column, $value)
+    public function orWhereJsonContains($column, $value): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereJsonDoesntContain($column, $value, $boolean = 'and')
+    public function whereJsonDoesntContain($column, $value, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereJsonDoesntContain($column, $value)
+    public function orWhereJsonDoesntContain($column, $value): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereJsonLength($column, $operator, $value = null, $boolean = 'and')
+    public function whereJsonLength($column, $operator, $value = null, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereJsonLength($column, $operator, $value = null)
+    public function orWhereJsonLength($column, $operator, $value = null): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function dynamicWhere($method, $parameters)
+    public function dynamicWhere($method, $parameters): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function whereFullText($columns, $value, array $options = [], $boolean = 'and')
+    public function whereFullText($columns, $value, array $options = [], $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orWhereFullText($columns, $value, array $options = [])
+    public function orWhereFullText($columns, $value, array $options = []): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function groupBy(...$groups)
+    public function groupBy(...$groups): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function groupByRaw($sql, array $bindings = [])
+    public function groupByRaw($sql, array $bindings = []): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function having($column, $operator = null, $value = null, $boolean = 'and')
+    public function having($column, $operator = null, $value = null, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orHaving($column, $operator = null, $value = null)
+    public function orHaving($column, $operator = null, $value = null): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function havingNested($callback, $boolean = 'and')
+    public function havingNested($callback, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function addNestedHavingQuery($query, $boolean = 'and')
+    public function addNestedHavingQuery($query, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function havingNull($columns, $boolean = 'and', $not = false)
+    public function havingNull($columns, $boolean = 'and', $not = false): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orHavingNull($column)
+    public function orHavingNull($column): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function havingNotNull($columns, $boolean = 'and')
+    public function havingNotNull($columns, $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orHavingNotNull($column)
+    public function orHavingNotNull($column): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function havingBetween($column, iterable $values, $boolean = 'and', $not = false)
+    public function havingBetween($column, iterable $values, $boolean = 'and', $not = false): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function havingRaw($sql, array $bindings = [], $boolean = 'and')
+    public function havingRaw($sql, array $bindings = [], $boolean = 'and'): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orHavingRaw($sql, array $bindings = [])
+    public function orHavingRaw($sql, array $bindings = []): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function inRandomOrder($seed = '')
+    public function inRandomOrder($seed = ''): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function orderByRaw($sql, $bindings = [])
+    public function orderByRaw($sql, $bindings = []): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function union($query, $all = false)
+    public function union($query, $all = false): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function unionAll($query)
+    public function unionAll($query): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function lock($value = true)
+    public function lock($value = true): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function lockForUpdate()
+    public function lockForUpdate(): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function sharedLock()
+    public function sharedLock(): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function toSql()
+    public function toSql(): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function getCountForPagination($columns = ['*'])
+    public function getCountForPagination($columns = ['*']): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function existsOr($callback)
+    public function existsOr($callback): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function doesntExistOr($callback)
+    public function doesntExistOr($callback): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function min($column)
+    public function min($column): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function max($column)
+    public function max($column): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function sum($column)
+    public function sum($column): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function avg($column)
+    public function avg($column): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function average($column)
+    public function average($column): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function aggregate($function, $columns = ['*'])
+    public function aggregate($function, $columns = ['*']): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function numericAggregate($function, $columns = ['*'])
+    public function numericAggregate($function, $columns = ['*']): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function insertOrIgnore(array $values)
+    public function insertOrIgnore(array $values): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function insertUsing(array $columns, $query)
+    public function insertUsing(array $columns, $query): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function update(array $values)
+    public function update(array $values): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function updateFrom(array $values)
+    public function updateFrom(array $values): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function updateOrInsert(array $attributes, array|callable $values = [])
+    public function updateOrInsert(array $attributes, array|callable $values = []): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function upsert(array $values, $uniqueBy, $update = null)
+    public function upsert(array $values, $uniqueBy, $update = null): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function increment($column, $amount = 1, array $extra = [])
+    public function increment($column, $amount = 1, array $extra = []): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function decrement($column, $amount = 1, array $extra = [])
+    public function decrement($column, $amount = 1, array $extra = []): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function truncate()
+    public function truncate(): void
     {
         throw new \LogicException('Not Implemented');
     }
 
-    public function raw($value)
+    public function raw($value): void
     {
         throw new \LogicException('Not Implemented');
     }
@@ -1098,7 +1098,7 @@ trait QueriesDatastore
         ];
     }
 
-    protected function createSub($query)
+    protected function createSub($query): void
     {
         throw new \LogicException('Not Implemented');
     }

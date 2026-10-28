@@ -35,7 +35,7 @@ class HasManyDescendants extends Relation
      *
      * @return \Illuminate\Database\Eloquent\Model
      */
-    public function firstOrNew(array $attributes = [], \Closure|array $values = [])
+    public function firstOrNew(array $attributes = [], array|\Closure $values = [])
     {
         if (null === ($instance = $this->where($attributes)->first())) {
             $instance = $this->related->newInstance(array_merge($attributes, value($values)));
@@ -51,7 +51,7 @@ class HasManyDescendants extends Relation
      *
      * @return \Illuminate\Database\Eloquent\Model
      */
-    public function firstOrCreate(array $attributes = [], \Closure|array $values = [])
+    public function firstOrCreate(array $attributes = [], array|\Closure $values = [])
     {
         if (null === ($instance = $this->where($attributes)->first())) {
             $instance = $this->create(array_merge($attributes, value($values)));
@@ -65,7 +65,7 @@ class HasManyDescendants extends Relation
      *
      * @return \Illuminate\Database\Eloquent\Model
      */
-    public function updateOrCreate(array $attributes, \Closure|array $values = [])
+    public function updateOrCreate(array $attributes, array|\Closure $values = [])
     {
         return tap($this->firstOrNew($attributes), static function ($instance) use ($values): void {
             $instance->fill(value($values));
