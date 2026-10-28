@@ -462,7 +462,8 @@ trait QueriesDatastore
         $entities = [];
 
         foreach ($values as $index => $value) {
-            if (isset($value['id'])) {\n                unset($value['id']);
+            if (isset($value['id'])) {
+                unset($value['id']);
             }
 
             $key = $keys[$index] ?? null;
@@ -1140,7 +1141,8 @@ trait QueriesDatastore
             }
 
             foreach (array_keys($value) as $attributeKey) {
-                if (!\is_string($attributeKey)) {\n                    return false;
+                if (!\is_string($attributeKey)) {
+                    return false;
                 }
             }
         }
