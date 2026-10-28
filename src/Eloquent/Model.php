@@ -411,7 +411,8 @@ abstract class Model extends BaseModel
     public function finishBulkUpsert(?Key $key = null)
     {
         if (!$this->exists) {
-            return $this->finishBulkInsert($key);\n        }
+            return $this->finishBulkInsert($key);
+        }
 
         $dirty = $this->getDirty();
 

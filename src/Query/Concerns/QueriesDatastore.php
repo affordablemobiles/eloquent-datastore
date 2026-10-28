@@ -212,7 +212,8 @@ trait QueriesDatastore
                 foreach ($this->orders as $order) {
                     $direction = 'DESC' === strtoupper($order['direction']) ? Query::ORDER_DESCENDING : Query::ORDER_ASCENDING;
                     $query->order($order['column'], $direction);
-                }\n            }
+                }
+            }
 
             $logQuery    = 'datastore:runQuery';
             $logBindings = [
@@ -220,7 +221,8 @@ trait QueriesDatastore
                 'projection' => $projectionColumns,
                 'wheres'     => $this->wheres,
                 'orders'     => $this->orders,
-                'limit'      => $this->limit,\n                'offset'     => $this->offset,
+                'limit'      => $this->limit,
+                'offset'     => $this->offset,
                 'ancestor'   => $this->ancestor instanceof Key ? $this->ancestor->path() : false,
                 'keysOnly'   => $this->keysOnly || $keysOnlyProjection,
                 'distinctOn' => $this->distinct,
@@ -460,8 +462,7 @@ trait QueriesDatastore
         $entities = [];
 
         foreach ($values as $index => $value) {
-            if (isset($value['id'])) {
-                unset($value['id']);
+            if (isset($value['id'])) {\n                unset($value['id']);
             }
 
             $key = $keys[$index] ?? null;
@@ -1139,8 +1140,7 @@ trait QueriesDatastore
             }
 
             foreach (array_keys($value) as $attributeKey) {
-                if (!\is_string($attributeKey)) {
-                    return false;
+                if (!\is_string($attributeKey)) {\n                    return false;
                 }
             }
         }
