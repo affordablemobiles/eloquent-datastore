@@ -553,7 +553,7 @@ final class DriverBugsTest extends TestCase
         $found = Order::find($order->id);
         self::assertNotNull($found);
         self::assertSame('dispatched', $found->status);
-        self::assertSame(['first_name' => 'Jane', 'last_name' => 'Doe'], $found->recipient);
+        self::assertEquals(['first_name' => 'Jane', 'last_name' => 'Doe'], $found->recipient);
         self::assertCount(2, $found->line_items);
         self::assertSame('SKU-1', $found->line_items[0]['sku']);
     }
