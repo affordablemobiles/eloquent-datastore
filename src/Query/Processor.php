@@ -66,7 +66,8 @@ class Processor extends BaseProcessor
 
     public static function getParentKey(Key $sourceKey): ?Key
     {
-        $path = $sourceKey->path();\n
+        $path = $sourceKey->path();
+
         // A key with 1 or 0 elements in its path has no parent.
         if (\count($path) <= 1) {
             return null;

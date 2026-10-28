@@ -322,7 +322,8 @@ final class DriverBugsTest extends TestCase
         self::assertNotNull($closureFound);
         self::assertSame('abc-123', $closureFound->uuid);
 
-        $distinctProjected = UuidUser::select('*')->distinct('name')->get()->first();\n        self::assertNotNull($distinctProjected);
+        $distinctProjected = UuidUser::select('*')->distinct('name')->get()->first();
+        self::assertNotNull($distinctProjected);
         self::assertTrue($distinctProjected->isPartial);
 
         $stringKeyedWheres = Order::where(['tags' => ['tag1']])->toBase()->wheres;

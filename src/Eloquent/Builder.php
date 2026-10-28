@@ -12,7 +12,7 @@ use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Database\Eloquent\\Model;
+use Illuminate\Database\Eloquent\Model;
 
 class Builder extends EloquentBuilder
 {
@@ -535,7 +535,8 @@ class Builder extends EloquentBuilder
             }
 
             return $model;
-        }, $items));\n    }
+        }, $items));
+    }
 
     /**
      * Translates the dynamic $primaryKey alias (e.g., 'uuid') to the
