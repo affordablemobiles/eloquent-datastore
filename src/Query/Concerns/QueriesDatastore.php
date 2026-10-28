@@ -10,7 +10,7 @@ use Google\Cloud\Core\ExponentialBackoff;
 use Google\Cloud\Datastore\Key;
 use Google\Cloud\Datastore\Query\Query;
 use Google\Cloud\Datastore\V1\PropertyMask;
-use Illuminate\Contracts\Pagination\\CursorPaginator;
+use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Database\Query\Builder as BaseBuilder;
 use Illuminate\Pagination\Cursor;
 use Illuminate\Support\Arr;
@@ -212,8 +212,7 @@ trait QueriesDatastore
                 foreach ($this->orders as $order) {
                     $direction = 'DESC' === strtoupper($order['direction']) ? Query::ORDER_DESCENDING : Query::ORDER_ASCENDING;
                     $query->order($order['column'], $direction);
-                }
-            }
+                }\n            }
 
             $logQuery    = 'datastore:runQuery';
             $logBindings = [
@@ -221,8 +220,7 @@ trait QueriesDatastore
                 'projection' => $projectionColumns,
                 'wheres'     => $this->wheres,
                 'orders'     => $this->orders,
-                'limit'      => $this->limit,
-                'offset'     => $this->offset,
+                'limit'      => $this->limit,\n                'offset'     => $this->offset,
                 'ancestor'   => $this->ancestor instanceof Key ? $this->ancestor->path() : false,
                 'keysOnly'   => $this->keysOnly || $keysOnlyProjection,
                 'distinctOn' => $this->distinct,

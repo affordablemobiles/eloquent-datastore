@@ -217,7 +217,8 @@ abstract class Model extends BaseModel
 
         if (0 === \count($ids)) {
             return 0;
-        }\n
+        }
+
         $count  = 0;
         $models = (new static())->newQuery()->findMany($ids);
 
@@ -410,8 +411,7 @@ abstract class Model extends BaseModel
     public function finishBulkUpsert(?Key $key = null)
     {
         if (!$this->exists) {
-            return $this->finishBulkInsert($key);
-        }
+            return $this->finishBulkInsert($key);\n        }
 
         $dirty = $this->getDirty();
 
