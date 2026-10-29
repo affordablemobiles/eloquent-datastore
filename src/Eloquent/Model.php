@@ -925,8 +925,6 @@ abstract class Model extends BaseModel
             $this->syncChanges();
 
             $this->fireModelEvent('updated', false);
-
-            $this->syncOriginal();
         }
 
         return true;

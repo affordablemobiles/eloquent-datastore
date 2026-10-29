@@ -61,10 +61,10 @@ trait QueriesDatastore
             // 2. If not keysOnly, check for a user-defined projection
             //    (which $this->columns now represents).
             elseif (!empty($this->columns)) {
-                $properties = array_values(array_filter(
+                $properties = array_values(array_unique(array_filter(
                     $this->columns,
                     static fn ($col) => !\in_array($col, ['id', '_key', '_keys', '__key__', '__parent__'], true)
-                ));
+                )));
 
                 $clientOptions['propertyMask'] = (new PropertyMask())
                     ->setPaths(!empty($properties) ? $properties : ['__key__'])
@@ -132,10 +132,10 @@ trait QueriesDatastore
             $keysOnlyProjection = false;
 
             if (!empty($this->columns)) {
-                $projectionColumns = array_values(array_filter(
+                $projectionColumns = array_values(array_unique(array_filter(
                     $this->columns,
                     static fn ($col) => !\in_array($col, ['id', '_key', '_keys', '__key__', '__parent__'], true)
-                ));
+                )));
 
                 if (empty($projectionColumns)) {
                     $keysOnlyProjection = true;
@@ -148,10 +148,10 @@ trait QueriesDatastore
                     throw new \LogicException('must specify columns for distinct query');
                 }
             } elseif (\is_array($this->distinct)) {
-                $distinctColumns = array_values(array_filter(
+                $distinctColumns = array_values(array_unique(array_filter(
                     $this->distinct,
                     static fn ($col) => !\in_array($col, ['id', '_key', '_keys', '__key__', '__parent__'], true)
-                ));
+                )));
                 if (empty($distinctColumns)) {
                     throw new \LogicException('must specify columns for distinct query');
                 }
@@ -266,7 +266,7 @@ trait QueriesDatastore
         // First, we will need to select the results of the query accounting for the
         // given columns / key. Once we have the results, we will be able to take
         // the results and get the exact data that was requested for the query.
-        $queryResult = $this->get(null === $key ? [$column] : [$column, $key]);
+        $queryResult = $this->get(null === $key || $key === $column ? [$column] : [$column, $key]);
 
         if (empty($queryResult)) {
             return collect();
