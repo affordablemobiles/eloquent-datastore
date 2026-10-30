@@ -125,6 +125,8 @@ trait QueriesDatastore
                 foreach ($this->wheres as $filter) {
                     if ('Basic' === $filter['type']) {
                         $query->filter($filter['column'], $filter['operator'], $filter['value']);
+                    } else if ('In' === $filter['type'] || 'NotIn' === $filter['type']) {
+                        $query->filter($filter['column'], $filter['type'] === 'In' ? 'IN' : 'NOT IN', $filter['values']);
                     } else {
                         throw new \LogicException('Filter type "'.$filter['type'].'" not implemented');
                     }
@@ -594,9 +596,49 @@ trait QueriesDatastore
 
     public function whereIn($column, $values, $boolean = 'and', $not = false)
     {
-        throw new \LogicException('Not Implemented');
+        if ('and' !== strtolower($boolean)) {
+            throw new \LogicException('Datastore does not support OR filters');
+        }
 
-        return false;
+        if ($values instanceof \Closure || $values instanceof BaseBuilder) {
+            throw new \LogicException('Datastore does not support subqueries or closures for whereIn');
+        }
+
+        if ($values instanceof Arrayable) {
+            $values = $values->toArray();
+        }
+
+        $values = array_values(Arr::wrap($values));
+
+        if (empty($values)) {
+            if ($not) {
+                return $this;
+            }
+
+            throw new \InvalidArgumentException('whereIn() requires at least one value');
+        }
+
+        $max = $not ? 10 : 30;
+
+        if (count($values) > $max) {
+            throw new \InvalidArgumentException('whereIn() accepts a maximum of ' . $max . ' values');
+        }
+
+        if ('id' === $column) {
+            $column = '__key__';
+        }
+
+        if ('__key__' === $column && $this->ancestor instanceof Key) {
+            foreach ($values as $v) {
+                if ($v instanceof Key) {
+                    $v->ancestorKey($this->ancestor);
+                }
+            }
+        }
+
+        $this->wheres[] = ['type' => $not ? 'NotIn' : 'In', 'column' => $column, 'values' => $values, 'boolean' => 'and'];
+
+        return $this;
     }
 
     public function orWhereIn($column, $values)
@@ -608,9 +650,7 @@ trait QueriesDatastore
 
     public function whereNotIn($column, $values, $boolean = 'and')
     {
-        throw new \LogicException('Not Implemented');
-
-        return false;
+        return $this->whereIn($column, $values, $boolean, true);
     }
 
     public function orWhereNotIn($column, $values)
